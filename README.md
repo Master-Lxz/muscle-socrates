@@ -2,16 +2,16 @@
 
 # 🏋️ 肌格拉底
 
-### 未经检索的结论不值得信
+### 先看证据，再谈训练
 
-*一个会查文献、看视频、说人话的循证健身技能 —— ZCode / 通用 agent 均可安装*
+*面向日常训练者的循证健身助手技能：查研究、看动作教学、给出可执行答案。*
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![安装](https://img.shields.io/badge/安装-npx%20skills%20add-8A2BE2)](#-安装)
 [![数据源](https://img.shields.io/badge/数据源-B站·抖音·三大文献库-FB7299)](#-它能干什么)
 
-名字取自苏格拉底——什么都先问一句：**研究怎么说？**
+“肌格拉底”取意于苏格拉底式追问：这个训练建议，证据在哪里？
 
 </div>
 
@@ -21,10 +21,13 @@
 
 | | 功能 | 一句话体验 |
 |---|---|---|
-| 📚 | **循证知识问答** | 问"蛋白粉到底有没有用？"→ 三源实时检索真实文献、逐条验证引用、标置信度（strong / moderate / emerging） |
-| 🎬 | **动作教学归纳** | 问"深蹲怎么练？凯圣王是怎么教的？"→ 抓 AI 字幕、弹幕爆点、高赞评论，归纳要点并附跳转链接 |
-| 💾 | **越用越厚的 wiki** | 每次深挖沉淀成条目；下次先查条目再跑管线，越用越快越准 |
-| ⭐ | **UP 主白名单** | 偏好的 UP 自动置顶标注（当前：凯圣王、谭成义）；装好后 AI 会先问你想看谁 |
+| 📚 | **训练与营养问题** | 从 Europe PMC、OpenAlex、Crossref 检索研究；阅读摘要、核验 DOI/PMID，并说明证据强弱与适用边界 |
+| 🎬 | **动作教学问题** | 搜索 B 站教学视频，整理字幕、弹幕与评论中的动作要点；有浏览器能力和登录态时可补充抖音来源 |
+| ⚖️ | **证据对照** | 区分研究共识、教练经验和证据冲突，不把单个视频或单篇研究包装成定论 |
+| 💾 | **本地 wiki** | 查找已有条目，按模板创建或更新条目；沉淀内容仍需按检索与引用规则复核 |
+| ⭐ | **UP 主偏好** | 白名单作者优先展示，但不排除其他相关且有质量的内容 |
+
+适合想弄清“怎么练、怎么吃、为什么”的训练者。它不诊断疾病，也不替代医生、注册营养师或合格教练的个体化评估。
 
 ## 🧭 工作原理
 
@@ -45,11 +48,11 @@
         💾 wiki 沉淀层 —— 越用越厚，先查条目再跑管线
 ```
 
-两条管线互相校验：文献说"研究反对"而博主坚持的做法，回答里会**明确标注冲突**。
+知识问题以研究检索为主；动作问题结合教学视频与相关研究。遇到证据不足或来源冲突时，回答会明确标注，而不是强行给出确定结论。
 
 ## 🚀 安装
 
-一行命令，自动发现技能并写入你 agent 的技能目录：
+通过 `skills` CLI 安装：
 
 ```bash
 npx skills add Master-Lxz/muscle-socrates
@@ -65,26 +68,24 @@ git clone https://github.com/Master-Lxz/muscle-socrates.git ~/.agents/skills/mus
 
 </details>
 
-> 🇨🇳 国内网络访问 GitHub 需自行解决加速（FastGithub、代理等）
-> 🤝 装好后**第一次使用，AI 会先问你的 UP 主白名单偏好**——默认凯圣王、谭成义，可自由增删换人，确认一次终身有效
+安装后在支持 Agent Skills 的客户端中启用 `muscle-socrates`。首次使用时，技能会按 `config/creators.json` 中的状态确认 UP 主偏好；你可以保留、增删或替换名单。
 
-依赖极简：Python 标准库为主（3.10+）。B站登录时自动补装纯 Python 包 `qrcode`（终端出二维码）；
-弹幕解压已兼容B站当前的"裸 deflate"格式，个别节点需要可选的 `pip install brotli`（脚本会提示）。
+命令行脚本需要 Python 3.10+，核心功能以标准库为主。B 站搜索和公开视频信息可先尝试匿名使用；登录用于扫码保存会话并获取需要登录态的字幕等内容。抖音路线依赖可用的浏览器能力与登录态，不是必需组件。`qrcode` 在 B 站登录时按需使用，`brotli` 仅个别弹幕数据节点可能需要。
 
 ## ⚡ 使用
 
-**对话里直接说**（技能自动触发）：
+启用技能后，可直接提问：
 
 > - "肌格拉底，蛋白粉到底有没有用？"
 > - "深蹲膝盖要不要过脚尖？凯圣王是怎么教的？"
 > - "把卧推写成一个词条"
 
-**或命令行**（统一入口 `scripts/socrates.py`，`S` = 技能根目录）：
+也可以运行命令行工具（`S` 指技能根目录）：
 
 ```bash
 python "$S" status                              # 🩺 一键体检：登录态/依赖/wiki/文献源
 python "$S" paper "protein intake hypertrophy"  # 📚 三源文献检索
-python "$S" verify 10.1111/xxx 12345678         # ✅ 引用硬校验（exit 2 = 有问题必须中断）
+python "$S" verify <DOI或PMID>                  # ✅ 引用硬校验（替换成检索到的真实 ID）
 python "$S" bili-search "深蹲 教学" --author 凯圣王
 python "$S" bili-fetch BV1xxx BV2yyy            # 🎬 抓素材包（多视频；默认落盘 .cache/）
 python "$S" douyin check                        # 📱 抖音登录态
@@ -94,24 +95,23 @@ python "$S" wiki create knowledge "蛋白粉与增肌"  # 📝 按模板新建�
 python "$S" safety "训练时胸痛"                 # 🛡️ 检查红旗症状/伪科学风险
 ```
 
-`wiki` 只负责本地条目索引和模板初始化；条目中的文献仍必须按实时检索、摘要阅读和
-`verify` 硬校验流程更新。`safety` 返回 `urgent` 时命令以退出码 2 结束，供自动化流程拦截。
+`wiki` 提供本地条目索引与模板初始化，不会自动证明条目仍然有效；引用仍需实时检索、阅读摘要并通过 `verify`。`safety` 是关键词筛查辅助，不是医学判断；出现胸痛、晕厥、呼吸困难等症状应停止训练并及时就医。
 
 ## 📋 一次性初始化
 
 | 平台 | 动作 | 产物 |
 |---|---|---|
-| 🩺 体检 | `python scripts/socrates.py status` | 一眼看清缺什么 |
-| 📺 B站 | `python scripts/socrates.py bili-login`，B站APP 扫码 | `credentials/bilibili.json`（解锁 AI 字幕） |
-| 🎵 抖音 | 任意浏览器扫码登录，导出 cookie | `credentials/douyin_cookies.json`（跨 agent 通用格式） |
+| 🩺 体检 | `python scripts/socrates.py status` | 查看依赖、登录态、wiki 与文献源连接 |
+| 📺 B站（按需） | `python scripts/socrates.py bili-login`，使用 B 站 APP 扫码 | 本地登录态；用于需要登录的内容 |
+| 🎵 抖音（按需） | 按 `references/douyin.md` 使用浏览器登录并导出 cookie | `credentials/douyin_cookies.json` |
 
-两个平台各登录一次，之后免维护；过期重跑登录即可。
+不需要为了使用知识问答而登录视频平台。Cookie 会过期；重新登录前先确认该功能确实需要。
 
 ## 🧠 设计铁律
 
 | | 铁律 | 为什么 |
 |---|---|---|
-| 🚫 | **零记忆引用** | 每条引用来自实时检索并经 `verify` 硬校验，任何一条不过 → 中断修复。人的记忆会骗人，exit code 不会 |
+| 🚫 | **零记忆引用** | 每条文献引用来自实时检索，并经 `verify` 校验；校验失败或撤稿时不作为正常证据引用 |
 | 🗣️ | **为健身人写作** | 结论先行、可执行优先（剂量/时机/性价比），文献细节一笔带过——回答 ≠ 论文综述 |
 | ⚖️ | **研究 vs 博主 对质** | 冲突判定只有三种：一致 / 博主经验 / 冲突；文献明确反对的做法必须提醒 |
 | 🛡️ | **安全红线** | 不构成医疗建议；红旗症状建议就医；最低热量红线（男 1500 / 女 1200 大卡）；排毒、燃脂丸、局部减脂直接拒绝 |
@@ -156,6 +156,6 @@ muscle-socrates/
 
 <div align="center">
 
-**肌格拉底** · 未经检索的结论不值得信 · MIT License
+**肌格拉底** · 先看证据，再谈训练 · MIT License
 
 </div>
