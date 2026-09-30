@@ -16,6 +16,7 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import apilib  # noqa: E402
@@ -24,6 +25,74 @@ EUROPEPMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPEPMC_FULLTEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
 OPENALEX_SEARCH = "https://api.openalex.org/works"
 CROSSREF_SEARCH = "https://api.crossref.org/works"
+
+def classify_study(row: dict) -> str:
+    text = " ".join(str(row.get(k) or "") for k in ("title", "abstract", "pubtype")).casefold()
+    if "meta-analysis" in text or "systematic review" in text:
+        return "meta_analysis"
+    if "randomized controlled trial" in text or "randomised controlled trial" in text or "randomized" in text:
+        return "rct"
+    if "cohort" in text or "prospective" in text:
+        return "cohort"
+    if "cross-sectional" in text:
+        return "cross_sectional"
+    return "other"
+
+
+def _normalize_title(title: str) -> str:
+    title = unicodedata.normalize("NFKC", title or "").casefold()
+    # \w 在 Python 3 默认保留中文等 Unicode 字母；不能只留 a-z，
+    # 否则中文论文的标题会变成空串，跨源合并会失效。
+    return re.sub(r"[^\w]+", "", title, flags=re.UNICODE)
+
+
+def _normalize_doi(value: object) -> str:
+    doi = str(value or "").strip().casefold()
+    doi = re.sub(r"^(?:https?://)?(?:dx\.)?doi\.org/", "", doi)
+    doi = re.sub(r"^doi:\s*", "", doi)
+    return doi.rstrip(".,;)")
+
+
+def merge_results(results_by_source: dict[str, list[dict]]) -> list[dict]:
+    """Merge duplicate records using DOI, PMID, then normalized title."""
+    merged: dict[str, dict] = {}
+    for source, rows in results_by_source.items():
+        for row in rows:
+            if row.get("error"):
+                continue
+            doi = _normalize_doi(row.get("doi"))
+            pmid = str(row.get("pmid") or "").strip()
+            title = _normalize_title(row.get("title", ""))
+            key = f"doi:{doi}" if doi else (f"pmid:{pmid}" if pmid else f"title:{title}")
+            if key == "title:":
+                key += f"{source}:{len(merged)}"
+            if key not in merged:
+                merged[key] = {**row, "sources": [source]}
+                continue
+            current = merged[key]
+            if source not in current["sources"]:
+                current["sources"].append(source)
+            for field in ("doi", "pmid", "pmcid", "abstract", "journal", "authors", "year", "title"):
+                if not current.get(field) and row.get(field):
+                    current[field] = row[field]
+            study_rank = {"meta_analysis": 4, "rct": 3, "cohort": 2,
+                          "cross_sectional": 1, "other": 0}
+            if study_rank.get(row.get("study_type"), 0) > study_rank.get(current.get("study_type"), 0):
+                current["study_type"] = row.get("study_type")
+            if row.get("retracted") is True:
+                current["retracted"] = True
+            counts = [n for n in (current.get("cited_by"), row.get("cited_by")) if isinstance(n, (int, float))]
+            if counts:
+                current["cited_by"] = max(counts)
+    return sorted(
+        merged.values(),
+        key=lambda row: (not bool(row.get("retracted")),
+                         {"meta_analysis": 4, "rct": 3, "cohort": 2,
+                          "cross_sectional": 1, "other": 0}.get(row.get("study_type"), 0),
+                         bool(row.get("abstract")),
+                         int(row.get("year") or 0), int(row.get("cited_by") or 0)),
+        reverse=True,
+    )
 
 
 def _clip(s: str | None, n: int = 1400) -> str:
@@ -42,7 +111,7 @@ def europepmc(query: str, max_n: int) -> list[dict]:
     out = []
     for r in j.get("resultList", {}).get("result", []):
         ptl = r.get("pubTypeList") or {}
-        out.append({
+        item = {
             "source": "europepmc",
             "title": _clip(r.get("title"), 300),
             "authors": _clip(r.get("authorString"), 200),
@@ -56,7 +125,9 @@ def europepmc(query: str, max_n: int) -> list[dict]:
             "pubtype": ptl.get("pubType") if isinstance(ptl, dict) else [],
             "abstract": _clip(r.get("abstractText")),
             "url": f"https://europepmc.org/article/{r.get('source', 'MED')}/{r.get('id')}",
-        })
+        }
+        item["study_type"] = classify_study(item)
+        out.append(item)
     return out
 
 
@@ -75,7 +146,7 @@ def openalex(query: str, max_n: int) -> list[dict]:
         venue = ((r.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
         auths = [a["author"]["display_name"] for a in r.get("authorships", [])[:4]
                  if a.get("author", {}).get("display_name")]
-        out.append({
+        item = {
             "source": "openalex",
             "title": _clip(r.get("display_name"), 300),
             "authors": ", ".join(auths),
@@ -88,7 +159,9 @@ def openalex(query: str, max_n: int) -> list[dict]:
             "retracted": r.get("is_retracted"),
             "abstract": _clip(abstract),
             "url": r.get("id"),
-        })
+        }
+        item["study_type"] = classify_study(item)
+        out.append(item)
     return out
 
 
@@ -105,7 +178,7 @@ def crossref(query: str, max_n: int) -> list[dict]:
                 break
         auths = [f"{a.get('given', '')} {a.get('family', '')}".strip()
                  for a in r.get("author", [])[:4]]
-        out.append({
+        item = {
             "source": "crossref",
             "title": _clip((r.get("title") or [""])[0], 300),
             "authors": ", ".join(auths),
@@ -118,7 +191,9 @@ def crossref(query: str, max_n: int) -> list[dict]:
             "type": r.get("type"),
             "abstract": _clip(r.get("abstract")),
             "url": r.get("URL"),
-        })
+        }
+        item["study_type"] = classify_study(item)
+        out.append(item)
     return out
 
 
@@ -157,6 +232,11 @@ def main(argv=None) -> int:
             return 1
         return fulltext(a.pmcid, a.out)
 
+    if a.max < 1 or a.max > 100:
+        print(json.dumps({"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"},
+                         ensure_ascii=False))
+        return 2
+
     sources = {
         "europepmc": europepmc,
         "openalex": openalex,
@@ -165,13 +245,20 @@ def main(argv=None) -> int:
     if a.source != "all":
         sources = {a.source: sources[a.source]}
     results: dict = {}
+    statuses: dict[str, str] = {}
     for name, fn in sources.items():
         try:
             results[name] = fn(a.query, a.max)
+            statuses[name] = "ok" if results[name] else "empty"
         except Exception as e:  # noqa: BLE001
+            results[name] = []
+            statuses[name] = "error"
             results[name] = [{"error": str(e)}]
-    print(json.dumps({"query": a.query, "results": results}, ensure_ascii=False))
-    return 0
+    flat = {name: rows for name, rows in results.items() if name in sources}
+    merged = merge_results(flat)
+    print(json.dumps({"query": a.query, "source_status": statuses,
+                      "results": results, "merged": merged}, ensure_ascii=False))
+    return 0 if any(status in ("ok", "empty") for status in statuses.values()) else 1
 
 
 if __name__ == "__main__":

@@ -73,6 +73,9 @@ python "$S" bili-search "深蹲 教学" --author 凯圣王 --limit 20    # ⑤ B
 python "$S" bili-fetch BV1xxx BV2yyy                            # ⑥ 抓素材包（可多个BV；默认落盘 .cache/ 只回摘要，--out - 才打印全文）
 python "$S" douyin check                                        # ⑦ 抖音登录态；to-playwright OUT / from-playwright SRC 同理
 python "$S" whitelist show                                      # ⑧ 白名单管理：add/remove/uid/done（首次必问，见上节）
+python "$S" wiki search "蛋白粉"                                # ⑨ 查本地沉淀条目
+python "$S" wiki create knowledge "蛋白粉与增肌"                 #    按模板新建条目
+python "$S" safety "训练时胸痛"                                # ⑩ 红旗症状/伪科学风险筛查
 ```
 
 各子功能也保留独立脚本（`scripts/` 下同名 `.py`，可单独运行），但一律推荐统一入口。

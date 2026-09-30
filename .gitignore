@@ -2,6 +2,7 @@
 credentials/
 # 运行残留
 .cache/
+.codex/
 __pycache__/
 *.pyc
 .DS_Store

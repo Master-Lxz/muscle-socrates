@@ -31,7 +31,12 @@ CRED = pathlib.Path(__file__).resolve().parent.parent / "credentials" / "douyin_
 def load() -> dict | None:
     if not CRED.exists():
         return None
-    return json.loads(CRED.read_text("utf-8"))
+    try:
+        data = json.loads(CRED.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError):
+        # 凭证损坏时让 status/check 给出可操作的失败，而不是堆栈退出。
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def save(cookies: list[dict]) -> None:
@@ -44,15 +49,27 @@ def save(cookies: list[dict]) -> None:
 def cmd_check() -> dict:
     data = load()
     if not data:
+        if CRED.exists():
+            return {"valid": False, "reason": f"凭证文件无法解析: {CRED} —— 请重新导出 cookie"}
         return {"valid": False, "reason": f"凭证文件不存在: {CRED} —— 先完成一次性扫码登录（见 references/douyin.md）"}
-    by = {c["name"]: c for c in data.get("cookies", [])}
+    raw_cookies = data.get("cookies", [])
+    if not isinstance(raw_cookies, list):
+        return {"valid": False, "reason": "凭证格式错误：cookies 必须是数组，请重新导出"}
+    by = {c.get("name"): c for c in raw_cookies
+          if isinstance(c, dict) and isinstance(c.get("name"), str)}
     sid = by.get("sessionid_ss") or by.get("sessionid")
-    if not sid:
+    if not isinstance(sid, dict) or not sid.get("value"):
         return {"valid": False, "reason": "缺 sessionid/sessionid_ss —— 未登录或登录态丢失，请重新扫码"}
     exp = sid.get("expires") or 0
-    if exp and exp < time.time():
+    # Playwright 用 -1 表示 session cookie；只有正数才是 Unix 过期时间。
+    try:
+        exp = float(exp)
+    except (TypeError, ValueError):
+        exp = 0
+    if exp > 0 and exp < time.time():
         return {"valid": False, "reason": "sessionid 已过期，请重新扫码"}
-    if not by.get("ttwid"):
+    ttwid = by.get("ttwid")
+    if not isinstance(ttwid, dict) or not ttwid.get("value"):
         return {"valid": False, "reason": "缺 ttwid —— 请从登录用的浏览器重新完整导出（含 ttwid）"}
     return {"valid": True, "cookies": len(by), "updated": data.get("updated"),
             "note": "登录态有效；过期通常在数周后，check 失败就重新扫码"}
@@ -62,29 +79,42 @@ def cmd_to_playwright(out: str) -> str:
     data = load()
     if not data:
         raise SystemExit(f"凭证文件不存在: {CRED}")
+    cookies = [c for c in data.get("cookies", []) if isinstance(c, dict)
+               and isinstance(c.get("name"), str) and isinstance(c.get("value"), str)]
     pw = {"cookies": [{"name": c["name"], "value": c["value"],
                        "domain": c.get("domain", ".douyin.com"),
                        "path": c.get("path", "/"),
                        "expires": c.get("expires", -1),
                        "httpOnly": False, "secure": True, "sameSite": "Lax"}
-                      for c in data["cookies"]],
+                      for c in cookies],
           "origins": []}
     pathlib.Path(out).write_text(json.dumps(pw, ensure_ascii=False, indent=2), "utf-8")
     return out
 
 
 def _keep(c_domain: str) -> bool:
-    return "douyin.com" in c_domain
+    domain = (c_domain or "").strip().lower()
+    if domain.startswith("#httponly_"):
+        domain = domain[len("#httponly_"):]
+    domain = domain.lstrip(".")
+    return domain == "douyin.com" or domain.endswith(".douyin.com")
 
 
 def cmd_from_playwright(src: str) -> dict:
     pw = json.loads(pathlib.Path(src).read_text("utf-8"))
+    if not isinstance(pw, dict):
+        raise ValueError("Playwright storage_state 根节点必须是对象")
+    raw_cookies = pw.get("cookies", [])
+    if not isinstance(raw_cookies, list):
+        raise ValueError("Playwright storage_state 的 cookies 必须是数组")
     kept = [{"name": c["name"], "value": c["value"], "domain": c.get("domain", ".douyin.com"),
              "path": c.get("path", "/"), "expires": c.get("expires", -1)}
-            for c in pw.get("cookies", []) if _keep(c.get("domain", ""))]
+            for c in raw_cookies if isinstance(c, dict)
+            and isinstance(c.get("name"), str) and isinstance(c.get("value"), str)
+            and _keep(c.get("domain", ""))]
     save(kept)
     return {"imported": len(kept),
-            "skipped_other_domains": len(pw.get("cookies", [])) - len(kept)}
+            "skipped_other_domains": len(raw_cookies) - len(kept)}
 
 
 def cmd_from_netscape(src: str) -> dict:
@@ -93,15 +123,21 @@ def cmd_from_netscape(src: str) -> dict:
     cookies: list[dict] = []
     skipped = 0
     for line in pathlib.Path(src).read_text("utf-8", "replace").splitlines():
-        if not line.strip() or line.startswith("# "):
+        if not line.strip() or (line.startswith("#") and not line.startswith("#HttpOnly_")):
             continue
         parts = line.split("\t")
         if len(parts) >= 7:
-            if not _keep(parts[0]):
+            domain = parts[0]
+            if not _keep(domain):
                 skipped += 1
                 continue
-            cookies.append({"domain": parts[0], "path": parts[2], "name": parts[5],
-                            "value": parts[6], "expires": float(parts[4] or 0)})
+            try:
+                expires = float(parts[4] or 0)
+            except ValueError:
+                skipped += 1
+                continue
+            cookies.append({"domain": domain.removeprefix("#HttpOnly_"), "path": parts[2], "name": parts[5],
+                            "value": parts[6], "expires": expires})
     save(cookies)
     return {"imported": len(cookies), "skipped_other_domains": skipped}
 
@@ -118,8 +154,9 @@ def main(argv=None) -> int:
 
     apilib.stdout_utf8()
     if a.cmd == "check":
-        print(json.dumps(cmd_check(), ensure_ascii=False))
-        return 0 if cmd_check()["valid"] else 2
+        result = cmd_check()
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["valid"] else 2
     if a.cmd == "init":
         save([])
         print(f"已生成空模板: {CRED}")

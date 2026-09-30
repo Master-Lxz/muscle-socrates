@@ -89,7 +89,13 @@ python "$S" bili-search "深蹲 教学" --author 凯圣王
 python "$S" bili-fetch BV1xxx BV2yyy            # 🎬 抓素材包（多视频；默认落盘 .cache/）
 python "$S" douyin check                        # 📱 抖音登录态
 python "$S" whitelist show                      # ⭐ 白名单管理：add/remove/uid/done
+python "$S" wiki search "蛋白粉"                 # 💾 查本地沉淀条目
+python "$S" wiki create knowledge "蛋白粉与增肌"  # 📝 按模板新建条目
+python "$S" safety "训练时胸痛"                 # 🛡️ 检查红旗症状/伪科学风险
 ```
+
+`wiki` 只负责本地条目索引和模板初始化；条目中的文献仍必须按实时检索、摘要阅读和
+`verify` 硬校验流程更新。`safety` 返回 `urgent` 时命令以退出码 2 结束，供自动化流程拦截。
 
 ## 📋 一次性初始化
 
@@ -117,7 +123,7 @@ python "$S" whitelist show                      # ⭐ 白名单管理：add/remo
 muscle-socrates/
 ├── SKILL.md                 # 入口 + 触发路由 + 铁律 + 一行命令速查
 ├── scripts/
-│   ├── socrates.py          # ★ 统一命令行入口（status/paper/verify/bili-*/douyin/whitelist）
+│   ├── socrates.py          # ★ 统一命令行入口（含 wiki/safety）
 │   ├── apilib.py            # 公共 HTTP（纯标准库）
 │   ├── search_papers.py     # Europe PMC / OpenAlex / Crossref 检索 + OA 全文
 │   ├── verify_citations.py  # DOI/PMID 存在性 + 撤稿校验（exit 2 = 硬中断）

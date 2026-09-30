@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import pathlib
 import re
@@ -114,19 +115,31 @@ def cmd_paper(args) -> int:
     if not args.query:
         print(json.dumps({"code": -1, "message": "需要检索式，或用 --fulltext PMCID"}))
         return 1
+    if args.max < 1 or args.max > 100:
+        print(json.dumps({"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"},
+                         ensure_ascii=False))
+        return 2
+    if args.query.count("(") != args.query.count(")"):
+        print(json.dumps({"code": "INVALID_QUERY", "message": "检索式括号不匹配"}, ensure_ascii=False))
+        return 2
     sources = {"europepmc": search_papers.europepmc,
                "openalex": search_papers.openalex,
                "crossref": search_papers.crossref}
     if args.source != "all":
         sources = {args.source: sources[args.source]}
     results: dict = {}
+    statuses: dict[str, str] = {}
     for name, fn in sources.items():
         try:
             results[name] = fn(args.query, args.max)
+            statuses[name] = "ok" if results[name] else "empty"
         except Exception as e:  # noqa: BLE001
             results[name] = [{"error": str(e)}]
-    print(json.dumps({"query": args.query, "results": results}, ensure_ascii=False))
-    return 0
+            statuses[name] = "error"
+    print(json.dumps({"query": args.query, "source_status": statuses,
+                      "results": results, "merged": search_papers.merge_results(results)},
+                     ensure_ascii=False))
+    return 0 if any(status in ("ok", "empty") for status in statuses.values()) else 1
 
 
 def cmd_verify(args) -> int:
@@ -194,7 +207,16 @@ def _creators_path() -> pathlib.Path:
 
 def cmd_whitelist(args) -> int:
     """白名单管理：首次使用时 AI 用它落实用户的偏好，用户之后也随时可改。"""
-    cfg = json.loads(_creators_path().read_text("utf-8"))
+    try:
+        cfg = json.loads(_creators_path().read_text("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"code": -1, "message": f"白名单配置不可读，请修复 config/creators.json: {exc}"},
+                         ensure_ascii=False))
+        return 1
+    if not isinstance(cfg, dict):
+        print(json.dumps({"code": -1, "message": "白名单配置格式错误：根节点必须是对象"},
+                         ensure_ascii=False))
+        return 1
     sub = args.wl_cmd
 
     if sub == "show":
@@ -213,6 +235,8 @@ def cmd_whitelist(args) -> int:
                               if (x if isinstance(x, str) else x.get("name")) not in args.names]
         else:
             cfg["preferred"] = [p for p in preferred if p.get("name") not in args.names]
+        if cfg.get("setup_done") and not cfg.get("preferred"):
+            cfg["setup_done"] = False
         _save = _creators_path()
         _save.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", "utf-8")
         print(json.dumps({"code": 0, "action": sub, "names": args.names,
@@ -222,10 +246,15 @@ def cmd_whitelist(args) -> int:
 
     if sub == "uid":
         platform, _, uid = args.value.partition(":")
+        if not platform or not uid.isdigit() or int(uid) <= 0:
+            print(json.dumps({"code": -1,
+                              "message": "UID 格式错误，应为平台:正整数，例如 bilibili:2100737396"},
+                             ensure_ascii=False))
+            return 1
         for p in cfg.get("preferred", []):
             if p.get("name") == args.name:
                 uids = p.get("uid") or {}
-                uids[platform] = int(uid)
+                uids[platform.casefold()] = int(uid)
                 p["uid"] = uids
                 _creators_path().write_text(
                     json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", "utf-8")
@@ -244,6 +273,86 @@ def cmd_whitelist(args) -> int:
                          ensure_ascii=False))
         return 0
     return 1
+
+
+def _wiki_entries() -> list[dict]:
+    entries = []
+    for path in sorted((ROOT / "wiki").glob("*.md")):
+        if path.name.startswith("_"):
+            continue
+        text = path.read_text("utf-8", errors="replace")
+        topic = re.search(r"(?m)^主题:\s*(.+)$", text)
+        title = re.search(r"(?m)^#\s+(.+)$", text)
+        updated = re.search(r"(?m)^更新日期:\s*(\d{4}-\d{2}-\d{2})\s*$", text)
+        entries.append({"path": path, "text": text,
+                        "topic": topic.group(1).strip() if topic else "",
+                        "title": title.group(1).strip() if title else path.stem,
+                        "updated": updated.group(1) if updated else None})
+    return entries
+
+
+def _wiki_match(query: str, entry: dict) -> bool:
+    terms = [t.casefold() for t in re.findall(r"[\w\u3400-\u9fff]+", query) if len(t) > 1]
+    haystack = f"{entry['path'].stem} {entry['topic']} {entry['title']}".casefold()
+    return bool(terms) and any(term in haystack for term in terms)
+
+
+def cmd_wiki(args) -> int:
+    entries = _wiki_entries()
+    sub = args.wiki_cmd
+    if sub == "list":
+        rows = [{"file": e["path"].name, "title": e["title"], "topic": e["topic"],
+                 "updated": e["updated"]} for e in entries]
+        print(json.dumps({"code": 0, "count": len(rows), "entries": rows}, ensure_ascii=False, indent=2))
+        return 0
+    if sub == "search":
+        matches = [e for e in entries if _wiki_match(args.query, e)]
+        today = datetime.date.today()
+        rows = []
+        for e in matches:
+            age = None
+            if e["updated"]:
+                try:
+                    age = (today - datetime.date.fromisoformat(e["updated"])).days
+                except ValueError:
+                    pass
+            rows.append({"file": e["path"].name, "title": e["title"], "topic": e["topic"],
+                         "updated": e["updated"], "stale": age is not None and age > 90,
+                         "preview": re.sub(r"\s+", " ", e["text"])[:500]})
+        print(json.dumps({"code": 0, "query": args.query, "count": len(rows),
+                          "results": rows}, ensure_ascii=False, indent=2))
+        return 0
+    if sub == "create":
+        topic = args.topic.strip()
+        slug = re.sub(r'[<>:"/\\|?*]', "_", topic).strip(" .")
+        if not slug:
+            print(json.dumps({"code": 2, "error": "主题不能为空"}, ensure_ascii=False)); return 2
+        existing = next((e for e in entries if _wiki_match(topic, e)), None)
+        if existing:
+            print(json.dumps({"code": 1, "error": "可能存在重复条目", "file": existing["path"].name,
+                              "hint": "请更新现有条目，或使用更具体的主题"}, ensure_ascii=False))
+            return 1
+        template_name = "_动作条目模板.md" if args.kind == "movement" else "_知识条目模板.md"
+        template = (ROOT / "wiki" / template_name).read_text("utf-8")
+        today = datetime.date.today().isoformat()
+        template = template.replace("{YYYY-MM-DD}", today)
+        if args.kind == "movement":
+            template = template.replace("{中文名，如\"深蹲\"}", topic).replace("{动作名}", topic)
+        else:
+            template = template.replace('{问题主题，如"蛋白粉与增肌"}', topic).replace("{问题}", topic)
+        path = ROOT / "wiki" / f"{slug}.md"
+        path.write_text(template, encoding="utf-8")
+        print(json.dumps({"code": 0, "created": path.name, "kind": args.kind,
+                          "updated": today}, ensure_ascii=False))
+        return 0
+    return 2
+
+
+def cmd_safety(args) -> int:
+    import safety
+    result = safety.screen(args.text)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 2 if result["level"] == "urgent" else 0
 
 
 def main() -> int:
@@ -292,12 +401,24 @@ def main() -> int:
     p.add_argument("name"); p.add_argument("value", help="平台:uid，如 bilibili:2100737396")
     wsub.add_parser("done", help="标记首次白名单引导已完成")
 
+    p = sub.add_parser("wiki", help="本地知识条目索引与创建")
+    wsub = p.add_subparsers(dest="wiki_cmd", required=True)
+    wsub.add_parser("list", help="列出已有条目")
+    p = wsub.add_parser("search", help="按主题搜索条目")
+    p.add_argument("query")
+    p = wsub.add_parser("create", help="按模板创建条目")
+    p.add_argument("kind", choices=["knowledge", "movement"])
+    p.add_argument("topic")
+
+    p = sub.add_parser("safety", help="检查健身问题中的安全风险")
+    p.add_argument("text", help="待检查的用户问题或建议")
+
     args = ap.parse_args()
     handler = {
         "status": cmd_status, "paper": cmd_paper, "verify": cmd_verify,
         "bili-login": cmd_bili_login, "bili-search": cmd_bili_search,
         "bili-fetch": cmd_bili_fetch, "douyin": cmd_douyin,
-        "whitelist": cmd_whitelist,
+        "whitelist": cmd_whitelist, "wiki": cmd_wiki, "safety": cmd_safety,
     }[args.cmd]
     return handler(args)
 
