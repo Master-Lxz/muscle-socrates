@@ -1,161 +1,77 @@
 <div align="center">
 
-# 🏋️ 肌格拉底
+# 🏋️ 肌格拉底 · Muscle Socrates
 
-### 先看证据，再谈训练
-
-*面向日常训练者的循证健身助手技能：查研究、看动作教学、给出可执行答案。*
+**这条训练建议的依据是什么？它适合我吗？我的记录能验证吗？**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![安装](https://img.shields.io/badge/安装-npx%20skills%20add-8A2BE2)](#-安装)
-[![数据源](https://img.shields.io/badge/数据源-B站·抖音·三大文献库-FB7299)](#-它能干什么)
-
-“肌格拉底”取意于苏格拉底式追问：这个训练建议，证据在哪里？
+[![版本](https://img.shields.io/badge/本地版本-3.5.0-047964)](SKILL.md)
 
 </div>
 
----
+## 它能干什么
 
-## ✨ 它能干什么
+肌格拉底是面向日常训练者的中英文 Agent Skill。可以直接问一句话，也可以单独运行 Python 命令。表中命令省略 `python scripts/socrates.py` 前缀。
 
-| | 功能 | 一句话体验 |
+| 你想解决的问题 | 支持的功能 | 入口与用法 |
 |---|---|---|
-| 📚 | **训练与营养问题** | 从 Europe PMC、OpenAlex、Crossref 检索研究；阅读摘要、核验 DOI/PMID，并说明证据强弱与适用边界 |
-| 🎬 | **动作教学问题** | 搜索 B 站教学视频，整理字幕、弹幕与评论中的动作要点；有浏览器能力和登录态时可补充抖音来源 |
-| ⚖️ | **证据对照** | 区分研究共识、教练经验和证据冲突，不把单个视频或单篇研究包装成定论 |
-| 💾 | **本地 wiki** | 查找已有条目，按模板创建或更新条目；沉淀内容仍需按检索与引用规则复核 |
-| ⭐ | **UP 主偏好** | 白名单作者优先展示，但不排除其他相关且有质量的内容 |
+| 蛋白粉、肌酸有用吗？ | 检索 Europe PMC、OpenAlex、Crossref，核验 DOI、PMID 与撤稿标记，核对摘要、数值和适用人群 | [文献问答](references/knowledge.md) · [证据核查](references/evidence.md) · `paper` / `verify` / `evidence` |
+| 深蹲怎么练，两位教练为什么说法不同？ | 查找 B 站教学，按需补充抖音。核对作者、字幕时间点、研究与本人记录，区分作者观点和观众评论 | [动作教学](references/movement.md) · [观点对照](references/debate.md) · `bili-search` / `bili-fetch` / `whitelist` / `debate` |
+| 每周四天，只有哑铃，怎么安排胸背？ | 按目标、训练经验、器械、时间和排除项生成计划，管理个人档案，换算能量和营养素 | [私人教练](references/coaching.md) · `profile` / `plan` / `nutrition` |
+| 卧推多做了几次，该加重吗？ | 记录组次、负重、末组余力和训练条件，比较表现，结合反馈调整训练量，保存、对照或恢复计划版本 | [训练复盘](references/progress.md) · `log` / `review` / `checkin` / `plans` |
+| 训记数据能迁移吗？ | 本地预览训记 v2 JSON、逐组 CSV 和原生备份。核对单位、未完成组、重复记录后再导入 | [导入与导出](references/import.md) · `import` / `export` |
+| 最近几周的训练与体重有什么变化？ | 生成可展开的离线 HTML 周报、月报，按需加入体重、睡眠与疲劳趋势 | [进度与报告](references/progress.md) · `report` |
+| 上午和下午训练，哪个更适合我？ | 预先确定低风险日常变量和观察指标，成对随机安排，检查执行与缺失情况，允许结果不确定 | [Muscle Lab 个人实验](references/lab.md) · `lab` |
+| 本人视频中做了几次，哪些位置值得回看？ | 在本机分析深蹲、推举、俯卧撑、弯举与髋铰链的二维角度、候选周期、转折时间和有效覆盖率 | [可选姿态分析](references/pose.md) · `pose` |
+| 能把研究和动作要点整理成条目吗？ | 以主题和中英文别名检索，防止重复覆盖，更新前备份，分开记录编辑时间和文献复核时间 | [条目规则](SKILL.md#引用与知识库) · `wiki` |
 
-适合想弄清“怎么练、怎么吃、为什么”的训练者。它不诊断疾病，也不替代医生、注册营养师或合格教练的个体化评估。
+## 一分钟试用
 
-## 🧭 工作原理
+在项目根目录打开终端。以下命令相互独立，无需登录。前两条只检查或展示信息，后两条用模拟数据新建 HTML 文件，不读取个人档案。
 
-```text
-用户提问
-  │
-  ├─▶ 知识问题 ──▶ 📚 文献管线（Europe PMC · OpenAlex · Crossref）
-  │
-  └─▶ 动作问题 ──▶ 🎬 视频管线（B站 API · 抖音浏览器）
-                        │
-                        ▼
-        ⚖️ 互相校验：研究怎么说 vs 博主怎么教
-                        │
-                        ▼
-        🗣️ 回答 —— 结论先行 · 冲突标注 · 健身人口径
-                        │
-                        ▼
-        💾 wiki 沉淀层 —— 越用越厚，先查条目再跑管线
+```powershell
+python scripts/socrates.py status --offline
+python scripts/socrates.py plan --goal muscle --days 4 --minutes 60 --equipment dumbbell --focus chest back
+python scripts/socrates.py demo --out 加重判断.html
+python scripts/socrates.py report week --demo --wellness --out 周报试用.html
 ```
 
-知识问题以研究检索为主；动作问题结合教学视频与相关研究。遇到证据不足或来源冲突时，回答会明确标注，而不是强行给出确定结论。
+打开加重判断页面，切换器械、记录完整度和恢复状态，观察同样的成绩为什么会得到不同建议。用 `python scripts/socrates.py -h` 查看全部命令，子命令也支持 `-h`。工具每次启动新会话时请直接用 `python "<技能根>/scripts/socrates.py" status --offline`，将占位符换成实际绝对路径。
 
-## 🚀 安装
+## 安装与更新
 
-通过 `skills` CLI 安装：
+需要 Python 3.10 或更高版本。核心命令使用标准库。使用本地包时解压整个 `muscle-socrates` 文件夹，保留 `SKILL.md`、脚本、参考文件和资源的相对位置。客户端支持时也可直接指定 [SKILL.md](SKILL.md)。
+
+从 GitHub 安装时使用以下方式之一。远端内容取决于仓库已发布的版本，执行 `python scripts/socrates.py --version` 可查看本地版本。
 
 ```bash
 npx skills add Master-Lxz/muscle-socrates
 ```
 
-<details>
-<summary>没有 Node.js？直接克隆也行</summary>
+也可以在目标目录不存在时使用 Git。
 
 ```bash
 git clone https://github.com/Master-Lxz/muscle-socrates.git ~/.agents/skills/muscle-socrates
-# ZCode 也支持 ~/.zcode/skills/muscle-socrates
 ```
 
-</details>
+更新已有安装时先保留本地配置、凭证、训练数据和自建条目。旧版直接写入的作者偏好可先另存为 `config/creators.local.json`，此文件优先于 `config/creators.json`。首次视频检索可按需调整偏好。
 
-安装后在支持 Agent Skills 的客户端中启用 `muscle-socrates`。首次使用时，技能会按 `config/creators.json` 中的状态确认 UP 主偏好；你可以保留、增删或替换名单。
+## 一键体检与可选依赖
 
-命令行脚本需要 Python 3.10+，核心功能以标准库为主。B 站搜索和公开视频信息可先尝试匿名使用；登录用于扫码保存会话并获取需要登录态的字幕等内容。抖音路线依赖可用的浏览器能力与登录态，不是必需组件。`qrcode` 在 B 站登录时按需使用，`brotli` 仅个别弹幕数据节点可能需要。
+- `status --offline` 检查本地登录文件、作者偏好、wiki、SQLite 文件头、可选包与模型 SHA-256，不新建数据库、不安装依赖或下载模型。`status` 还会探测 Europe PMC 连通性。登录文件存在不能保证在线会话有效。
+- `coach.state=not_created` 是初次使用时的正常状态。文件头检查不能证明数据库内部完整。姿态分析的 `pose.ready` 仅表示当前解释器能找到 MediaPipe、OpenCV 且模型哈希通过，实际推理仍受系统环境和素材影响。
+- B 站可先尝试匿名检索。需要登录态且本人同意时运行 `bili-login`。缺少 `qrcode` 时会显示一次性登录链接并继续等待扫码，可用本机离线工具转成二维码。勿转发链接或提交到在线生成器。需要终端渲染时可自行运行 `python -m pip install qrcode`。部分弹幕压缩格式需要可选的 `brotli`。
+- [抖音](references/douyin.md)按需使用已有授权浏览器会话。姿态模型及其依赖不随安装包分发，配置方法见 [姿态分析](references/pose.md)。知识问答和日志不需要视频平台登录。
 
-## ⚡ 使用
+## 证据、安全与隐私
 
-启用技能后，可直接提问：
+研究、视频讲解与个人表现分开核实。`verify` 全部通过返回 0，存在未核实项返回 2。书目或数字定位成功后，还须核读研究的实际结论。专业判断遵循[证据与安全边界](references/evidence.md)。
 
-> - "肌格拉底，蛋白粉到底有没有用？"
-> - "深蹲膝盖要不要过脚尖？凯圣王是怎么教的？"
-> - "把卧推写成一个词条"
+训练计划供健康成年人调整使用。`safety` 只做文本初筛，不能诊断疾病或证明训练安全。正在发生的危险症状应优先处理，不等待检索或扫码。
 
-也可以运行命令行工具（`S` 指技能根目录）：
+档案与训练日志使用本地 SQLite，仅在明确要求记录时写入。个人数据和凭证未加密。分享项目前排除 `data/`、`credentials/`、`.cache/`、`config/creators.local.json`、个人条目和备份、会话日志以及私人导出文件。不要把病史或身份信息写进知识库。
 
-```bash
-python "$S" status                              # 🩺 一键体检：登录态/依赖/wiki/文献源
-python "$S" paper "protein intake hypertrophy"  # 📚 三源文献检索
-python "$S" verify <DOI或PMID>                  # ✅ 引用硬校验（替换成检索到的真实 ID）
-python "$S" bili-search "深蹲 教学" --author 凯圣王
-python "$S" bili-fetch BV1xxx BV2yyy            # 🎬 抓素材包（多视频；默认落盘 .cache/）
-python "$S" douyin check                        # 📱 抖音登录态
-python "$S" whitelist show                      # ⭐ 白名单管理：add/remove/uid/done
-python "$S" wiki search "蛋白粉"                 # 💾 查本地沉淀条目
-python "$S" wiki create knowledge "蛋白粉与增肌"  # 📝 按模板新建条目
-python "$S" safety "训练时胸痛"                 # 🛡️ 检查红旗症状/伪科学风险
-```
+## 离线自测
 
-`wiki` 提供本地条目索引与模板初始化，不会自动证明条目仍然有效；引用仍需实时检索、阅读摘要并通过 `verify`。`safety` 是关键词筛查辅助，不是医学判断；出现胸痛、晕厥、呼吸困难等症状应停止训练并及时就医。
-
-## 📋 一次性初始化
-
-| 平台 | 动作 | 产物 |
-|---|---|---|
-| 🩺 体检 | `python scripts/socrates.py status` | 查看依赖、登录态、wiki 与文献源连接 |
-| 📺 B站（按需） | `python scripts/socrates.py bili-login`，使用 B 站 APP 扫码 | 本地登录态；用于需要登录的内容 |
-| 🎵 抖音（按需） | 按 `references/douyin.md` 使用浏览器登录并导出 cookie | `credentials/douyin_cookies.json` |
-
-不需要为了使用知识问答而登录视频平台。Cookie 会过期；重新登录前先确认该功能确实需要。
-
-## 🧠 设计铁律
-
-| | 铁律 | 为什么 |
-|---|---|---|
-| 🚫 | **零记忆引用** | 每条文献引用来自实时检索，并经 `verify` 校验；校验失败或撤稿时不作为正常证据引用 |
-| 🗣️ | **为健身人写作** | 结论先行、可执行优先（剂量/时机/性价比），文献细节一笔带过——回答 ≠ 论文综述 |
-| ⚖️ | **研究 vs 博主 对质** | 冲突判定只有三种：一致 / 博主经验 / 冲突；文献明确反对的做法必须提醒 |
-| 🛡️ | **安全红线** | 不构成医疗建议；红旗症状建议就医；最低热量红线（男 1500 / 女 1200 大卡）；排毒、燃脂丸、局部减脂直接拒绝 |
-
-<details>
-<summary>📂 目录结构</summary>
-
-```text
-muscle-socrates/
-├── SKILL.md                 # 入口 + 触发路由 + 铁律 + 一行命令速查
-├── scripts/
-│   ├── socrates.py          # ★ 统一命令行入口（含 wiki/safety）
-│   ├── apilib.py            # 公共 HTTP（纯标准库）
-│   ├── search_papers.py     # Europe PMC / OpenAlex / Crossref 检索 + OA 全文
-│   ├── verify_citations.py  # DOI/PMID 存在性 + 撤稿校验（exit 2 = 硬中断）
-│   ├── bili_lib.py          # B站 Cookie 持久化 / wbi 签名 / 弹幕解析
-│   ├── bilibili_login.py    # 扫码登录 → credentials/bilibili.json
-│   ├── bilibili_search.py   # wbi 签名搜索（白名单自动置顶 + 风控自动重试）
-│   ├── bilibili_fetch.py    # 字幕/弹幕爆点/高赞评论素材包（支持多视频）
-│   └── douyin_cookies.py    # 抖音 cookie 校验与跨格式转换
-├── references/
-│   ├── knowledge.md         # 文献管线规范
-│   ├── movement.md          # 视频管线规范
-│   └── douyin.md            # 抖音浏览器通用方案（不绑定特定浏览器工具）
-├── config/creators.json     # UP主白名单（uid 首次命中回填）
-└── wiki/                    # 沉淀层：_知识条目模板 / _动作条目模板 + 生成条目
-```
-
-</details>
-
-## ⚠️ 安全与免责
-
-- 不构成医疗建议；红旗症状（胸痛、晕厥、持续麻木、关节红肿发热）一律建议就医
-- `credentials/` 存放登录凭证，已被 `.gitignore` 排除——**不要提交、不要分享、不要进网盘同步**
-
-## 🌏 已知环境约束
-
-- 开发环境 DNS 拦截了 PubMed E-utilities，文献源用 Europe PMC 替代（功能等价且免 key）
-- B站 AI 字幕需扫码登录；抖音搜索有登录墙，浏览器路线为实测正解
-
----
-
-<div align="center">
-
-**肌格拉底** · 先看证据，再谈训练 · MIT License
-
-</div>
+在项目根目录运行 `python -B -I -S -X utf8 -m unittest discover -s tests -v`。测试使用临时目录、模拟响应和合成关节数据。在线服务、真人扫码与本机视频推理需要另行验证。

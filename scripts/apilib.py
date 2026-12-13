@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import gzip
+from http.client import HTTPException
 import io
 import json
 import sys
 import time
+from urllib.error import HTTPError
 import urllib.parse
 import urllib.request
 
@@ -29,7 +31,8 @@ def http_bytes(url: str, params: dict | None = None, headers: dict | None = None
     if cookies:
         h["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
     body = data.encode("utf-8") if isinstance(data, str) else data
-    last_exc: Exception | None = None
+    if retries < 0:
+        raise ValueError("retries 不能小于 0")
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, headers=h, data=body, method=method)
         try:
@@ -38,11 +41,16 @@ def http_bytes(url: str, params: dict | None = None, headers: dict | None = None
                 if resp.headers.get("Content-Encoding") == "gzip":
                     raw = gzip.GzipFile(fileobj=io.BytesIO(raw)).read()
                 return raw
-        except Exception as e:  # noqa: BLE001 - 统一重试，最后抛出
-            last_exc = e
-            time.sleep(1.5 * (attempt + 1))
-    assert last_exc is not None
-    raise last_exc
+        except HTTPError as exc:
+            # HTTPError 也是 OSError，先区分永久请求错误与限流、服务端故障。
+            if attempt == retries or not (exc.code == 429 or 500 <= exc.code < 600):
+                raise
+            exc.close()
+        except (OSError, HTTPException, EOFError):
+            if attempt == retries:
+                raise
+        # 只有下一次请求确实要发生时才退避。
+        time.sleep(1.5 * (attempt + 1))
 
 
 def http_json(url: str, **kw) -> dict:

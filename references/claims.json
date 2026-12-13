@@ -1,0 +1,110 @@
+[
+  {
+    "id": "RT-VOLUME",
+    "topic": "训练量 增肌 每周组数 肌肥大 hypertrophy volume",
+    "claim": "综述中，每周达到 10 组及以上的较高训练量与更大的增肌效果相关。",
+    "population": "健康成年人的抗阻训练研究",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "增肌",
+    "design": "综述的综述",
+    "caveat": "组数是研究分组边界，不能推断人人至少需要这一数量，也不宜把复合动作给所有肌群都完整计组。",
+    "pmid": "41843416",
+    "doi": "10.1249/mss.0000000000003897",
+    "year": 2026,
+    "title": "American College of Sports Medicine Position Stand. Resistance Training Prescription for Muscle Function, Hypertrophy, and Physical Performance in Healthy Adults: An Overview of Reviews.",
+    "anchors": [
+      "Muscle hypertrophy was enhanced by higher volumes (≥10 sets/wk)"
+    ],
+    "reviewed": "2026-12-12"
+  },
+  {
+    "id": "RT-FAILURE",
+    "topic": "力竭 技术力竭 增肌 力量 failure RIR",
+    "claim": "综述没有发现练到瞬时肌肉疲劳能稳定改变训练结果。",
+    "population": "健康成年人的抗阻训练研究",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "训练适应",
+    "design": "综述的综述",
+    "caveat": "没有一致优势不等于所有动作和条件下的效果完全相同。",
+    "pmid": "41843416",
+    "doi": "10.1249/mss.0000000000003897",
+    "year": 2026,
+    "title": "American College of Sports Medicine Position Stand. Resistance Training Prescription for Muscle Function, Hypertrophy, and Physical Performance in Healthy Adults: An Overview of Reviews.",
+    "anchors": [
+      "Training to momentary muscle fatigue",
+      "did not consistently impact training outcomes"
+    ],
+    "reviewed": "2026-12-12"
+  },
+  {
+    "id": "REST-STRENGTH",
+    "topic": "组间休息 卧推 深蹲 力量 rest strength",
+    "claim": "在这项试验中，组间休息 3 分钟组的卧推和深蹲最大力量表现优于休息 1 分钟组。",
+    "population": "有抗阻训练经验的年轻男性",
+    "constraints": {
+      "adult": "yes",
+      "level": "experienced",
+      "sex": "male"
+    },
+    "outcome": "最大力量",
+    "design": "随机对照试验",
+    "caveat": "小样本和特定训练方案。不能据此断言其他人群、动作或单次训练也有相同差距。",
+    "pmid": "26605807",
+    "doi": "10.1519/jsc.0000000000001272",
+    "year": 2016,
+    "title": "Longer Interset Rest Periods Enhance Muscle Strength and Hypertrophy in Resistance-Trained Men.",
+    "anchors": [
+      "1-minute rest intervals",
+      "3-minute rest intervals",
+      "Maximal strength was significantly greater for both 1RM squat and bench press for LONG"
+    ],
+    "reviewed": "2026-12-12"
+  },
+  {
+    "id": "PROTEIN-DAILY",
+    "topic": "每日蛋白质 蛋白粉 增肌 饮食 protein intake",
+    "claim": "该立场文件给多数健康运动者的每日蛋白质参考量为每公斤体重 1.4 至 2.0 克。",
+    "population": "健康运动者，按成年训练者使用",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "每日蛋白质",
+    "design": "学会立场文件",
+    "caveat": "总量包括食物和补充剂。上限不是目标，特殊健康情况或能量限制场景需单独评估。",
+    "pmid": "28642676",
+    "doi": "10.1186/s12970-017-0177-8",
+    "year": 2017,
+    "title": "International Society of Sports Nutrition Position Stand: protein and exercise.",
+    "anchors": [
+      "1.4-2.0 g protein/kg body weight/day (g/kg/d) is sufficient for most exercising individuals"
+    ],
+    "reviewed": "2026-12-12"
+  },
+  {
+    "id": "REE-MIFFLIN",
+    "topic": "代谢 静息能量 热量 维持 Mifflin REE",
+    "claim": "该静息能量预测式的建模样本为 498 名年龄在 19 至 78 岁的健康受试者。",
+    "population": "包含正常体重与肥胖人群",
+    "constraints": {
+      "min_age": 19,
+      "max_age": 78,
+      "adult": "yes"
+    },
+    "outcome": "静息能量",
+    "design": "公式开发研究",
+    "caveat": "是群体回归估计。不能把预测值当作个人实测消耗或饮食目标。",
+    "pmid": "2305711",
+    "doi": "10.1093/ajcn/51.2.241",
+    "year": 1990,
+    "title": "A new predictive equation for resting energy expenditure in healthy individuals.",
+    "anchors": [
+      "498 healthy subjects",
+      "aged 19-78 y"
+    ],
+    "reviewed": "2026-12-12"
+  }
+]

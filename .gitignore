@@ -3,7 +3,17 @@ credentials/
 # 运行残留
 .cache/
 .codex/
+# 项目会话日志（兼容旧版钩子留下的目录）
+/memory/
+/鏀瑰姩璁板綍/
 __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+wiki/.history/
+config/creators.local.json
+# 本机私人档案和训练记录（含 SQLite 临时文件）
+/data/
+# 交付包和模拟报告
+/dist/
+.ruff_cache/

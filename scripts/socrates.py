@@ -1,27 +1,16 @@
-"""肌格拉底统一命令行入口 —— 所有功能一行命令搞定（纯标准库）。
+"""肌格拉底统一命令行。运行 python scripts/socrates.py -h 查看子命令。
 
-用法: python "<技能根>/scripts/socrates.py" <命令> [参数]
-
-命令:
-  status                              一键体检：登录态 / 依赖 / wiki 条目数 / 文献源连通
-  paper "<英文检索式>" [--max 8]       三源文献检索（Europe PMC + OpenAlex + Crossref）
-  paper --fulltext PMC123 [--out 文件]  Europe PMC OA 全文（深挖档）
-  verify <DOI或PMID>...               引用硬校验（exit 2 = 有问题，必须中断）
-  bili-login                          B站扫码登录（首次跑一次）
-  bili-search <关键词> [--author 名] [--limit 20]
-  bili-fetch <BV号...> [--out 素材包.json]   抓字幕/弹幕爆点/高赞评论（支持多个BV）
-  douyin check|init|to-playwright OUT|from-playwright SRC|from-netscape SRC
-
-各子功能也保留独立脚本（scripts/ 下同名 .py），但一律推荐走本入口。
+常规命令使用标准库。登录二维码、部分弹幕与本地姿态分析按需使用额外依赖。
 """
+
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
+from importlib.machinery import PathFinder
 import pathlib
-import re
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -35,9 +24,65 @@ import bili_lib  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+def module_present(name, extra=None):
+    # 仅检查模块位置，不执行可选第三方库，不触发其缓存或运行时初始化。
+    try:
+        search = [extra, *sys.path] if extra else sys.path
+        return PathFinder.find_spec(name, search) is not None
+    except (ImportError, ValueError, OSError):
+        return False
+
+
+def coach_status():
+    import sqlite3
+
+    path = ROOT / "data" / "coach.sqlite3"
+    info = {"database_file": str(path), "database_exists": False, "sqlite_version": sqlite3.sqlite_version}
+    # 避免 SQLite 连接创建 WAL/SHM 文件，不读任何个人记录。
+    try:
+        if path.is_symlink() or path.parent.resolve() != ROOT.resolve() / "data":
+            return {**info, "state": "unavailable", "error": "数据路径指向外部，未读取。"}
+        info["database_exists"] = path.is_file()
+        with path.open("rb") as stream:
+            header = stream.read(16)
+    except FileNotFoundError:
+        return {**info, "state": "not_created"}
+    except (OSError, RuntimeError):
+        return {**info, "state": "unavailable", "error": "无法读取本地训练数据库文件。"}
+    if header != b"SQLite format 3\x00":
+        return {**info, "state": "invalid_header", "error": "未识别到 SQLite 文件头，请保留原文件并检查。"}
+    return {**info, "state": "present", "check": "header_only"}
+
+
+def pose_status():
+    import pose_analysis
+
+    model = pose_analysis.model_file(ROOT)
+    info = {"model_file": str(model), "model_exists": False, "model_verified": False}
+    try:
+        libs = pose_analysis.pose_libraries(ROOT)
+    except (OSError, RuntimeError):
+        libs = None
+    for name in ("mediapipe", "cv2"):
+        info[name] = module_present(name, libs)
+    try:
+        info["model_exists"] = model.is_file()
+        pose_analysis.verified_model(ROOT)
+        info.update(model_status="verified", model_verified=True)
+    except FileNotFoundError:
+        info["model_status"] = "missing"
+    except (OSError, RuntimeError):
+        info.update(model_status="unavailable", error="无法读取本地模型。")
+    except ValueError as exc:
+        info.update(model_status="invalid", error=str(exc))
+    info["ready"] = info["mediapipe"] and info["cv2"] and info["model_verified"]
+    info["check"] = "module_discovery_and_model_sha256"
+    return info
+
+
 def cmd_status(_args) -> int:
-    """一键体检：agent 接手任何健身问题前先跑这个。"""
-    cookies = bili_lib.load_cookies()
+    """一键体检：按需检查视频依赖、文献连通性和本地状态。"""
+    cookies, credential_error = bili_lib.read_cookie_state()
     report: dict = {"python": sys.version.split()[0]}
 
     report["bilibili"] = {
@@ -46,63 +91,74 @@ def cmd_status(_args) -> int:
         "cookie_file": str(bili_lib.COOKIE_FILE),
     }
 
+    if credential_error:
+        report["bilibili"]["error"] = credential_error
+    report["coach"] = coach_status()
+    report["pose"] = pose_status()
+
     import douyin_cookies
+
     report["douyin"] = douyin_cookies.cmd_check()
 
     try:
-        wl = json.loads((ROOT / "config" / "creators.json").read_text("utf-8"))
-        report["whitelist"] = {"setup_done": bool(wl.get("setup_done")),
-                               "preferred": [p.get("name") for p in wl.get("preferred", [])]}
+        wl = _read_creators()
+        report["whitelist"] = {
+            "setup_done": bool(wl.get("setup_done")),
+            "preferred": [p.get("name") for p in wl.get("preferred", [])],
+        }
     except Exception as e:  # noqa: BLE001
         report["whitelist"] = {"setup_done": False, "preferred": [], "error": str(e)[:100]}
 
-    deps = {}
-    for m in ("qrcode", "brotli"):
-        try:
-            __import__(m)
-            deps[m] = True
-        except ImportError:
-            deps[m] = False
+    deps = {name: module_present(name) for name in ("qrcode", "brotli")}
     report["optional_deps"] = deps
 
-    # wiki 条目数 + 90 天过期检查（条目 frontmatter 里的"更新日期"字段）
-    import datetime
-    entries, stale = [], []
-    for p in (ROOT / "wiki").glob("*.md"):
-        if p.name.startswith("_"):
-            continue
-        entries.append(p.stem)
-        m = re.search(r"更新日期:\s*(\d{4}-\d{2}-\d{2})",
-                      p.read_text("utf-8", "replace"))
-        if m:
-            age = (datetime.date.today()
-                   - datetime.date.fromisoformat(m.group(1))).days
-            if age > 90:
-                stale.append({"entry": p.stem, "age_days": age})
-    report["wiki"] = {"entries": sorted(entries), "stale_over_90d": stale,
-                      "hint": "stale 条目回答前建议重跑管线更新"}
+    import wiki
 
-    try:
-        t0 = time.time()
-        j = apilib.http_json(
-            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-            params={"query": "exercise", "format": "json", "pageSize": 1},
-            timeout=8, retries=0)
-        report["europepmc"] = {"ok": "hitCount" in j or "resultList" in j,
-                               "ms": int((time.time() - t0) * 1000)}
-    except Exception as e:  # noqa: BLE001
-        report["europepmc"] = {"ok": False, "error": str(e)[:120]}
+    entries = list(wiki.entries(ROOT))
+    report["wiki"] = {
+        "entries": [e["path"].stem for e in entries],
+        "stale_over_90d": [
+            {"entry": e["path"].stem, "age_days": e["age_days"]}
+            for e in entries
+            if e["age_days"] is not None and e["age_days"] > 90
+        ],
+        "needs_review": [e["file"] for e in entries if e["stale"] or e["draft"]],
+    }
+
+    if getattr(_args, "offline", False):
+        report["europepmc"] = {"ok": None, "skipped": True, "reason": "offline"}
+    else:
+        try:
+            t0 = time.time()
+            j = apilib.http_json(
+                "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+                params={"query": "exercise", "format": "json", "pageSize": 1},
+                timeout=8,
+                retries=0,
+            )
+            report["europepmc"] = {
+                "ok": "hitCount" in j or "resultList" in j,
+                "ms": int((time.time() - t0) * 1000),
+            }
+        except Exception as e:  # noqa: BLE001
+            report["europepmc"] = {"ok": False, "error": str(e)[:120]}
 
     hints = []
     if not report["whitelist"]["setup_done"]:
-        hints.append("首次使用未完成：先问用户想优先看哪些UP主（当前 preferred 见 whitelist 字段），"
-                     "用 whitelist add/remove 落实后跑 whitelist done，此后不再询问")
+        hints.append(
+            "仅首次视频检索可顺带确认作者偏好，不阻塞回答，"
+            "用 whitelist add/remove 落实后跑 whitelist done，此后不再询问"
+        )
     if not report["bilibili"]["logged_in"]:
-        hints.append("B站未登录：跑 bili-login 扫码（AI字幕需要；搜索/弹幕/评论不受影响）")
+        hints.append("需要登录字幕时再按需运行 bili-login")
     if not report["douyin"].get("valid"):
-        hints.append("抖音未登录：见 references/douyin.md 一次性扫码导出 cookie")
+        hints.append("未检测到有效的抖音凭证，按需参考 references/douyin.md")
     if not deps["qrcode"]:
-        hints.append("未装 qrcode：bili-login 时会自动补装")
+        hints.append("未装 qrcode，bili-login 将显示一次性链接并继续等待。可手动运行 python -m pip install qrcode。")
+    if credential_error:
+        hints.append(credential_error)
+    if not report["pose"]["ready"]:
+        hints.append("视频分析可选组件不齐，详见 references/pose.md。其他功能可独立使用。")
     report["hints"] = hints
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -110,53 +166,43 @@ def cmd_status(_args) -> int:
 
 def cmd_paper(args) -> int:
     import search_papers
+
     if args.fulltext:
         return search_papers.fulltext(args.fulltext, args.out)
     if not args.query:
-        print(json.dumps({"code": -1, "message": "需要检索式，或用 --fulltext PMCID"}))
+        print(json.dumps({"code": -1, "message": "需要检索式，或用 --fulltext PMCID"}, ensure_ascii=False))
         return 1
     if args.max < 1 or args.max > 100:
-        print(json.dumps({"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"},
-                         ensure_ascii=False))
+        print(
+            json.dumps(
+                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, ensure_ascii=False
+            )
+        )
         return 2
     if args.query.count("(") != args.query.count(")"):
         print(json.dumps({"code": "INVALID_QUERY", "message": "检索式括号不匹配"}, ensure_ascii=False))
         return 2
-    sources = {"europepmc": search_papers.europepmc,
-               "openalex": search_papers.openalex,
-               "crossref": search_papers.crossref}
-    if args.source != "all":
-        sources = {args.source: sources[args.source]}
-    results: dict = {}
-    statuses: dict[str, str] = {}
-    for name, fn in sources.items():
-        try:
-            results[name] = fn(args.query, args.max)
-            statuses[name] = "ok" if results[name] else "empty"
-        except Exception as e:  # noqa: BLE001
-            results[name] = [{"error": str(e)}]
-            statuses[name] = "error"
-    print(json.dumps({"query": args.query, "source_status": statuses,
-                      "results": results, "merged": search_papers.merge_results(results)},
-                     ensure_ascii=False))
-    return 0 if any(status in ("ok", "empty") for status in statuses.values()) else 1
+    argv = [args.query, "--max", str(args.max), "--source", args.source]
+    if args.out:
+        argv.extend(["--out", args.out])
+    return search_papers.main(argv)
 
 
 def cmd_verify(args) -> int:
     import verify_citations
-    results = [verify_citations.check(x) for x in args.ids]
-    bad = [r for r in results if r["status"] != "verified"]
-    print(json.dumps({"all_verified": not bad, "results": results}, ensure_ascii=False))
-    return 2 if bad else 0
+
+    return verify_citations.verify(args.ids, args.title)
 
 
 def cmd_bili_login(_args) -> int:
     import bilibili_login
+
     return bilibili_login.main()
 
 
 def cmd_bili_search(args) -> int:
     import bilibili_search
+
     argv = [args.keyword]
     if args.author:
         argv += ["--author", args.author]
@@ -166,8 +212,8 @@ def cmd_bili_search(args) -> int:
 
 def cmd_bili_fetch(args) -> int:
     import bilibili_fetch
-    argv = list(args.bvid) + ["--comments", str(args.comments),
-                              "--bursts", str(args.bursts)]
+
+    argv = list(args.bvid) + ["--comments", str(args.comments), "--bursts", str(args.bursts)]
     if args.out:
         argv += ["--out", args.out]
     return bilibili_fetch.main(argv)
@@ -175,47 +221,83 @@ def cmd_bili_fetch(args) -> int:
 
 def cmd_douyin(args) -> int:
     import douyin_cookies as dc
+
     cmd = args.douyin_cmd
     if cmd in ("to-playwright", "from-playwright", "from-netscape") and not args.path:
-        print(json.dumps({"code": -1, "message": f"{cmd} 需要文件路径参数"}))
+        print(json.dumps({"code": -1, "message": f"{cmd} 需要文件路径参数"}, ensure_ascii=False))
         return 1
-    if cmd == "check":
-        r = dc.cmd_check()
-        print(json.dumps(r, ensure_ascii=False))
-        return 0 if r["valid"] else 2
-    if cmd == "init":
-        dc.save([])
-        print(f"已生成空模板: {dc.CRED}")
+    try:
+        if cmd == "check":
+            r = dc.cmd_check()
+            print(json.dumps(r, ensure_ascii=False))
+            return 0 if r["valid"] else 2
+        if cmd == "init":
+            dc.save([])
+            print(f"已生成空模板: {dc.CRED}")
+            return 0
+        if cmd == "to-playwright":
+            print(json.dumps({"code": 0, "written": dc.cmd_to_playwright(args.path)}, ensure_ascii=False))
+            return 0
+        if cmd == "from-playwright":
+            r = dc.cmd_from_playwright(args.path)
+        elif cmd == "from-netscape":
+            r = dc.cmd_from_netscape(args.path)
+        else:
+            return 0
+        print(json.dumps({"code": 0, "imported_from": args.path, **r}, ensure_ascii=False))
         return 0
-    if cmd == "to-playwright":
-        print(json.dumps({"code": 0, "written": dc.cmd_to_playwright(args.path)},
-                         ensure_ascii=False))
-        return 0
-    if cmd == "from-playwright":
-        r = dc.cmd_from_playwright(args.path)
-    elif cmd == "from-netscape":
-        r = dc.cmd_from_netscape(args.path)
-    else:
-        return 0
-    print(json.dumps({"code": 0, "imported_from": args.path, **r}, ensure_ascii=False))
-    return 0
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"code": -1, "message": str(exc)}, ensure_ascii=False))
+        return 1
 
 
 def _creators_path() -> pathlib.Path:
-    return ROOT / "config" / "creators.json"
+    return ROOT / "config" / "creators.local.json"
+
+
+def _write_creators(cfg: dict) -> None:
+    target = _creators_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=target.parent, prefix=".creators-", delete=False
+        ) as stream:
+            temp = pathlib.Path(stream.name)
+            stream.write(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+        temp.replace(target)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def _read_creators():
+    local = _creators_path()
+    source = local if local.exists() else local.with_name("creators.json")
+    return json.loads(source.read_text("utf-8"))
 
 
 def cmd_whitelist(args) -> int:
     """白名单管理：首次使用时 AI 用它落实用户的偏好，用户之后也随时可改。"""
     try:
-        cfg = json.loads(_creators_path().read_text("utf-8"))
+        cfg = _read_creators()
     except (OSError, json.JSONDecodeError) as exc:
-        print(json.dumps({"code": -1, "message": f"白名单配置不可读，请修复 config/creators.json: {exc}"},
-                         ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "code": -1,
+                    "message": f"白名单配置不可读，请检查 config/creators.local.json 或默认配置: {exc}",
+                },
+                ensure_ascii=False,
+            )
+        )
         return 1
     if not isinstance(cfg, dict):
-        print(json.dumps({"code": -1, "message": "白名单配置格式错误：根节点必须是对象"},
-                         ensure_ascii=False))
+        print(
+            json.dumps(
+                {"code": -1, "message": "白名单配置格式错误：根节点必须是对象"}, ensure_ascii=False
+            )
+        )
         return 1
     sub = args.wl_cmd
 
@@ -229,148 +311,107 @@ def cmd_whitelist(args) -> int:
             names = {p.get("name") for p in preferred}
             for name in args.names:
                 if name not in names:
-                    preferred.append({"name": name, "platforms": ["bilibili", "douyin"],
-                                      "uid": None, "note": ""})
-            cfg["pending"] = [x for x in cfg.get("pending", [])
-                              if (x if isinstance(x, str) else x.get("name")) not in args.names]
+                    names.add(name)
+                    preferred.append(
+                        {"name": name, "platforms": ["bilibili", "douyin"], "uid": None, "note": ""}
+                    )
+            cfg["pending"] = [
+                x
+                for x in cfg.get("pending", [])
+                if (x if isinstance(x, str) else x.get("name")) not in args.names
+            ]
         else:
             cfg["preferred"] = [p for p in preferred if p.get("name") not in args.names]
         if cfg.get("setup_done") and not cfg.get("preferred"):
             cfg["setup_done"] = False
-        _save = _creators_path()
-        _save.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", "utf-8")
-        print(json.dumps({"code": 0, "action": sub, "names": args.names,
-                          "preferred": [p.get("name") for p in cfg["preferred"]]},
-                         ensure_ascii=False))
+        _write_creators(cfg)
+        print(
+            json.dumps(
+                {
+                    "code": 0,
+                    "action": sub,
+                    "names": args.names,
+                    "preferred": [p.get("name") for p in cfg["preferred"]],
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     if sub == "uid":
         platform, _, uid = args.value.partition(":")
         if not platform or not uid.isdigit() or int(uid) <= 0:
-            print(json.dumps({"code": -1,
-                              "message": "UID 格式错误，应为平台:正整数，例如 bilibili:2100737396"},
-                             ensure_ascii=False))
+            print(
+                json.dumps(
+                    {"code": -1, "message": "UID 格式错误，应为平台:正整数，例如 bilibili:2100737396"},
+                    ensure_ascii=False,
+                )
+            )
             return 1
         for p in cfg.get("preferred", []):
             if p.get("name") == args.name:
                 uids = p.get("uid") or {}
                 uids[platform.casefold()] = int(uid)
                 p["uid"] = uids
-                _creators_path().write_text(
-                    json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", "utf-8")
-                print(json.dumps({"code": 0, "name": args.name, "uid": p["uid"]},
-                                 ensure_ascii=False))
+                _write_creators(cfg)
+                print(json.dumps({"code": 0, "name": args.name, "uid": p["uid"]}, ensure_ascii=False))
                 return 0
-        print(json.dumps({"code": -1, "message": f"白名单里没有 {args.name}，先 whitelist add"}))
+        print(
+            json.dumps(
+                {"code": -1, "message": f"白名单里没有 {args.name}，先 whitelist add"},
+                ensure_ascii=False,
+            )
+        )
         return 1
 
     if sub == "done":
         cfg["setup_done"] = True
-        _creators_path().write_text(
-            json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", "utf-8")
-        print(json.dumps({"code": 0, "setup_done": True,
-                          "preferred": [p.get("name") for p in cfg.get("preferred", [])]},
-                         ensure_ascii=False))
+        _write_creators(cfg)
+        print(
+            json.dumps(
+                {
+                    "code": 0,
+                    "setup_done": True,
+                    "preferred": [p.get("name") for p in cfg.get("preferred", [])],
+                },
+                ensure_ascii=False,
+            )
+        )
         return 0
     return 1
 
 
-def _wiki_entries() -> list[dict]:
-    entries = []
-    for path in sorted((ROOT / "wiki").glob("*.md")):
-        if path.name.startswith("_"):
-            continue
-        text = path.read_text("utf-8", errors="replace")
-        topic = re.search(r"(?m)^主题:\s*(.+)$", text)
-        title = re.search(r"(?m)^#\s+(.+)$", text)
-        updated = re.search(r"(?m)^更新日期:\s*(\d{4}-\d{2}-\d{2})\s*$", text)
-        entries.append({"path": path, "text": text,
-                        "topic": topic.group(1).strip() if topic else "",
-                        "title": title.group(1).strip() if title else path.stem,
-                        "updated": updated.group(1) if updated else None})
-    return entries
-
-
-def _wiki_match(query: str, entry: dict) -> bool:
-    terms = [t.casefold() for t in re.findall(r"[\w\u3400-\u9fff]+", query) if len(t) > 1]
-    haystack = f"{entry['path'].stem} {entry['topic']} {entry['title']}".casefold()
-    return bool(terms) and any(term in haystack for term in terms)
-
-
 def cmd_wiki(args) -> int:
-    entries = _wiki_entries()
-    sub = args.wiki_cmd
-    if sub == "list":
-        rows = [{"file": e["path"].name, "title": e["title"], "topic": e["topic"],
-                 "updated": e["updated"]} for e in entries]
-        print(json.dumps({"code": 0, "count": len(rows), "entries": rows}, ensure_ascii=False, indent=2))
-        return 0
-    if sub == "search":
-        matches = [e for e in entries if _wiki_match(args.query, e)]
-        today = datetime.date.today()
-        rows = []
-        for e in matches:
-            age = None
-            if e["updated"]:
-                try:
-                    age = (today - datetime.date.fromisoformat(e["updated"])).days
-                except ValueError:
-                    pass
-            rows.append({"file": e["path"].name, "title": e["title"], "topic": e["topic"],
-                         "updated": e["updated"], "stale": age is not None and age > 90,
-                         "preview": re.sub(r"\s+", " ", e["text"])[:500]})
-        print(json.dumps({"code": 0, "query": args.query, "count": len(rows),
-                          "results": rows}, ensure_ascii=False, indent=2))
-        return 0
-    if sub == "create":
-        topic = args.topic.strip()
-        slug = re.sub(r'[<>:"/\\|?*]', "_", topic).strip(" .")
-        if not slug:
-            print(json.dumps({"code": 2, "error": "主题不能为空"}, ensure_ascii=False)); return 2
-        existing = next((e for e in entries if _wiki_match(topic, e)), None)
-        if existing:
-            print(json.dumps({"code": 1, "error": "可能存在重复条目", "file": existing["path"].name,
-                              "hint": "请更新现有条目，或使用更具体的主题"}, ensure_ascii=False))
-            return 1
-        template_name = "_动作条目模板.md" if args.kind == "movement" else "_知识条目模板.md"
-        template = (ROOT / "wiki" / template_name).read_text("utf-8")
-        today = datetime.date.today().isoformat()
-        template = template.replace("{YYYY-MM-DD}", today)
-        if args.kind == "movement":
-            template = template.replace("{中文名，如\"深蹲\"}", topic).replace("{动作名}", topic)
-        else:
-            template = template.replace('{问题主题，如"蛋白粉与增肌"}', topic).replace("{问题}", topic)
-        path = ROOT / "wiki" / f"{slug}.md"
-        path.write_text(template, encoding="utf-8")
-        print(json.dumps({"code": 0, "created": path.name, "kind": args.kind,
-                          "updated": today}, ensure_ascii=False))
-        return 0
-    return 2
+    import wiki
+
+    return wiki.execute(args, ROOT)
 
 
 def cmd_safety(args) -> int:
     import safety
+
     result = safety.screen(args.text)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 2 if result["level"] == "urgent" else 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
-        prog="socrates.py", description="肌格拉底 —— 循证健身技能统一命令行")
+    ap = argparse.ArgumentParser(prog="socrates.py", description="肌格拉底 · 循证健身与个人训练")
+    ap.add_argument("--version", action="version", version="muscle-socrates 3.5.0")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("status", help="一键体检（登录态/依赖/wiki/文献源）")
+    p = sub.add_parser("status", help="检查登录态、数据库、姿态模型、依赖、wiki 和文献源")
+    p.add_argument("--offline", action="store_true", help="仅检查本地状态，跳过文献源联网探测")
 
     p = sub.add_parser("paper", help="文献检索 / OA 全文")
     p.add_argument("query", nargs="?", help="英文检索式")
     p.add_argument("--max", type=int, default=8)
-    p.add_argument("--source", default="all",
-                   choices=["all", "europepmc", "openalex", "crossref"])
+    p.add_argument("--source", default="all", choices=["all", "europepmc", "openalex", "crossref"])
     p.add_argument("--fulltext", metavar="PMCID", help="改为抓取 OA 全文")
     p.add_argument("--out", default=None)
 
     p = sub.add_parser("verify", help="引用硬校验")
+    p.add_argument("--title", help="单条记录的预期题名")
     p.add_argument("ids", nargs="+", help="DOI 或 PMID（可多个）")
 
     sub.add_parser("bili-login", help="B站扫码登录")
@@ -387,18 +428,21 @@ def main() -> int:
     p.add_argument("--out", default=None)
 
     p = sub.add_parser("douyin", help="抖音 cookie 管理")
-    p.add_argument("douyin_cmd",
-                   choices=["check", "init", "to-playwright",
-                            "from-playwright", "from-netscape"])
+    p.add_argument(
+        "douyin_cmd", choices=["check", "init", "to-playwright", "from-playwright", "from-netscape"]
+    )
     p.add_argument("path", nargs="?", default=None)
 
-    p = sub.add_parser("whitelist", help="UP主白名单管理（首次使用必做）")
+    p = sub.add_parser("whitelist", help="UP主偏好管理")
     wsub = p.add_subparsers(dest="wl_cmd", required=True)
     wsub.add_parser("show", help="查看当前白名单配置")
-    p = wsub.add_parser("add", help="加入白名单"); p.add_argument("names", nargs="+")
-    p = wsub.add_parser("remove", help="移出白名单"); p.add_argument("names", nargs="+")
+    p = wsub.add_parser("add", help="加入白名单")
+    p.add_argument("names", nargs="+")
+    p = wsub.add_parser("remove", help="移出白名单")
+    p.add_argument("names", nargs="+")
     p = wsub.add_parser("uid", help="回填某UP的平台uid")
-    p.add_argument("name"); p.add_argument("value", help="平台:uid，如 bilibili:2100737396")
+    p.add_argument("name")
+    p.add_argument("value", help="平台:uid，如 bilibili:2100737396")
     wsub.add_parser("done", help="标记首次白名单引导已完成")
 
     p = sub.add_parser("wiki", help="本地知识条目索引与创建")
@@ -409,16 +453,30 @@ def main() -> int:
     p = wsub.add_parser("create", help="按模板创建条目")
     p.add_argument("kind", choices=["knowledge", "movement"])
     p.add_argument("topic")
+    p.add_argument("--distinct", action="store_true", help="确认相近条目主题不同")
+    p = wsub.add_parser("backup", help="更新前保存当前内容")
+    p.add_argument("file")
 
     p = sub.add_parser("safety", help="检查健身问题中的安全风险")
     p.add_argument("text", help="待检查的用户问题或建议")
 
+    import coach
+
+    coach.register(sub)
     args = ap.parse_args()
+    if args.cmd in coach.COMMANDS:
+        return coach.execute(args, ROOT)
     handler = {
-        "status": cmd_status, "paper": cmd_paper, "verify": cmd_verify,
-        "bili-login": cmd_bili_login, "bili-search": cmd_bili_search,
-        "bili-fetch": cmd_bili_fetch, "douyin": cmd_douyin,
-        "whitelist": cmd_whitelist, "wiki": cmd_wiki, "safety": cmd_safety,
+        "status": cmd_status,
+        "paper": cmd_paper,
+        "verify": cmd_verify,
+        "bili-login": cmd_bili_login,
+        "bili-search": cmd_bili_search,
+        "bili-fetch": cmd_bili_fetch,
+        "douyin": cmd_douyin,
+        "whitelist": cmd_whitelist,
+        "wiki": cmd_wiki,
+        "safety": cmd_safety,
     }[args.cmd]
     return handler(args)
 

@@ -1,13 +1,5 @@
-"""循证文献检索三件套：Europe PMC + OpenAlex + Crossref（全部免 key）。
+"""三源文献检索与开放全文读取，保留来源、完整摘要和候选研究设计。"""
 
-用法:
-  python search_papers.py "protein intake muscle hypertrophy" [--max 8] [--source all|europepmc|openalex|crossref]
-  python search_papers.py fulltext PMC1234567 [--out 全文.txt]   # Europe PMC OA 全文（深挖档用）
-  （--out 时写 UTF-8 文件；stdout 输出 JSON 摘要）
-
-统一输出字段: title/authors/year/journal/doi/pmid/pmcid/cited_by/oa/abstract/source/url。
-单源失败不影响其他源（错误写进该源槽位）。本机 PubMed E-utilities 被 DNS 污染，禁用。
-"""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +9,7 @@ import pathlib
 import re
 import sys
 import unicodedata
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import apilib  # noqa: E402
@@ -26,13 +19,21 @@ EUROPEPMC_FULLTEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/f
 OPENALEX_SEARCH = "https://api.openalex.org/works"
 CROSSREF_SEARCH = "https://api.crossref.org/works"
 
+
 def classify_study(row: dict) -> str:
-    text = " ".join(str(row.get(k) or "") for k in ("title", "abstract", "pubtype")).casefold()
-    if "meta-analysis" in text or "systematic review" in text:
+    """仅按题名和索引类型初筛，不能用摘要中提及的其他研究推断设计。"""
+    text = (str(row.get("title") or "") + " " + str(row.get("pubtype") or "")).casefold()
+    if re.search(r"\bprotocols?\b|研究方案|研究计划", text):
+        return "protocol"
+    if re.search(r"\bretraction\b|retracted publication|erratum|corrigendum|correction:", text):
+        return "notice"
+    if re.search(r"meta[- ]analys(is|es)", text):
         return "meta_analysis"
-    if "randomized controlled trial" in text or "randomised controlled trial" in text or "randomized" in text:
+    if "systematic review" in text:
+        return "systematic_review"
+    if re.search(r"\brandomi[sz]ed\b|\brct\b", text) and not re.search(r"non[- ]?randomi[sz]ed", text):
         return "rct"
-    if "cohort" in text or "prospective" in text:
+    if "cohort" in text:
         return "cohort"
     if "cross-sectional" in text:
         return "cross_sectional"
@@ -50,70 +51,145 @@ def _normalize_doi(value: object) -> str:
     doi = str(value or "").strip().casefold()
     doi = re.sub(r"^(?:https?://)?(?:dx\.)?doi\.org/", "", doi)
     doi = re.sub(r"^doi:\s*", "", doi)
-    return doi.rstrip(".,;)")
+    doi = doi.rstrip(".,;")
+    while doi.endswith(")") and doi.count(")") > doi.count("("):
+        doi = doi[:-1]
+    return doi
+
+
+def _same_work(left, right):
+    """共同 ID 必须一致。只靠题名时，拒绝合并年份或作者明显不同的记录。"""
+    common = False
+    for key in ("doi", "pmid", "pmcid"):
+        a, b = left.get(key), right.get(key)
+        if a and b:
+            if str(a).casefold() != str(b).casefold():
+                return False
+            common = True
+    if common:
+        return True
+    title = _normalize_title(left.get("title"))
+    if not title or title != _normalize_title(right.get("title")):
+        return False
+    if left.get("year") and right.get("year") and str(left["year"]) != str(right["year"]):
+        return False
+    a, b = (set(re.findall(r"\w{3,}", (r.get("authors") or "").casefold())) for r in (left, right))
+    return not (a and b and a.isdisjoint(b))
 
 
 def merge_results(results_by_source: dict[str, list[dict]]) -> list[dict]:
-    """Merge duplicate records using DOI, PMID, then normalized title."""
-    merged: dict[str, dict] = {}
+    records = []
     for source, rows in results_by_source.items():
         for row in rows:
-            if row.get("error"):
-                continue
-            doi = _normalize_doi(row.get("doi"))
-            pmid = str(row.get("pmid") or "").strip()
-            title = _normalize_title(row.get("title", ""))
-            key = f"doi:{doi}" if doi else (f"pmid:{pmid}" if pmid else f"title:{title}")
-            if key == "title:":
-                key += f"{source}:{len(merged)}"
-            if key not in merged:
-                merged[key] = {**row, "sources": [source]}
-                continue
-            current = merged[key]
+            if not row.get("error"):
+                item = dict(row, sources=[source], doi=_normalize_doi(row.get("doi")) or None)
+                item.setdefault("study_type", classify_study(item))
+                if item.get("abstract"):
+                    item["abstract_source"] = source
+                records.append(item)
+    # 先处理同时带 DOI 和 PMID 的记录，才能关联两端各缺一个 ID 的情况。
+    records.sort(key=lambda r: sum(bool(r.get(k)) for k in ("doi", "pmid", "pmcid")), reverse=True)
+    merged = []
+    for item in records:
+        candidates = [r for r in merged if _same_work(r, item)]
+        exact = [
+            r
+            for r in candidates
+            if any(item.get(k) and str(r.get(k)) == str(item[k]) for k in ("doi", "pmid", "pmcid"))
+        ]
+        candidates = exact or candidates
+        if len(candidates) != 1:
+            merged.append(item)
+            continue
+        current = candidates[0]
+        for source in item["sources"]:
             if source not in current["sources"]:
                 current["sources"].append(source)
-            for field in ("doi", "pmid", "pmcid", "abstract", "journal", "authors", "year", "title"):
-                if not current.get(field) and row.get(field):
-                    current[field] = row[field]
-            study_rank = {"meta_analysis": 4, "rct": 3, "cohort": 2,
-                          "cross_sectional": 1, "other": 0}
-            if study_rank.get(row.get("study_type"), 0) > study_rank.get(current.get("study_type"), 0):
-                current["study_type"] = row.get("study_type")
-            if row.get("retracted") is True:
-                current["retracted"] = True
-            counts = [n for n in (current.get("cited_by"), row.get("cited_by")) if isinstance(n, (int, float))]
-            if counts:
-                current["cited_by"] = max(counts)
+        for field in ("doi", "pmid", "pmcid", "journal", "authors", "year", "title", "pubtype"):
+            if not current.get(field) and item.get(field):
+                current[field] = item[field]
+        if len(item.get("abstract") or "") > len(current.get("abstract") or ""):
+            for field in ("abstract", "abstract_source", "abstract_truncated", "abstract_sections"):
+                current[field] = item.get(field)
+        if item["study_type"] in {"protocol", "notice"} or current["study_type"] == "other":
+            current["study_type"] = item["study_type"]
+        if item.get("retracted") is True or current.get("retracted") is None:
+            current["retracted"] = item.get("retracted")
+        counts = [
+            r.get("cited_by") for r in (current, item) if isinstance(r.get("cited_by"), (int, float))
+        ]
+        if counts:
+            current["cited_by"] = max(counts)
+    rank = {"meta_analysis": 4, "systematic_review": 4, "rct": 3, "cohort": 2, "cross_sectional": 1}
+    for row in merged:
+        row["screening"] = (
+            "exclude"
+            if row.get("retracted") or row["study_type"] in {"protocol", "notice"}
+            else "read_abstract"
+            if row.get("abstract")
+            else "need_text"
+        )
     return sorted(
-        merged.values(),
-        key=lambda row: (not bool(row.get("retracted")),
-                         {"meta_analysis": 4, "rct": 3, "cohort": 2,
-                          "cross_sectional": 1, "other": 0}.get(row.get("study_type"), 0),
-                         bool(row.get("abstract")),
-                         int(row.get("year") or 0), int(row.get("cited_by") or 0)),
+        merged,
+        key=lambda r: (
+            {"read_abstract": 2, "need_text": 1, "exclude": 0}[r["screening"]],
+            rank.get(r["study_type"], 0),
+            str(r.get("year") or ""),
+        ),
         reverse=True,
     )
 
 
-def _clip(s: str | None, n: int = 1400) -> str:
-    # 先 unescape 再去标签：Europe PMC 的标签是转义形式（&lt;i&gt;），
-    # 顺序反了会让标签在 unescape 后"复活"混进正文
-    s = html.unescape(s or "")
-    s = re.sub(r"<[^>]+>", " ", s)
-    s = html.unescape(s)  # 兜底二次转义（&amp;lt; 之类）
-    return re.sub(r"\s+", " ", s).strip()[:n]
+def _clip(s: str | None, n: int | None = None) -> str:
+    text = html.unescape(s or "")
+    text = re.sub(r"</?(?:[a-zA-Z][\w:.-]*)(?:\s[^<>]*)?/?>", " ", text)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()[:n]
+
+
+def _abstract_fields(item):
+    text = item["abstract"]
+    item["abstract_truncated"] = False  # 本地没有截断，不保证上游完整
+    item["study_type"] = classify_study(item)
+    headings = list(
+        re.finditer(
+            r"(?:^|(?<=[.!?])\s+|\s+)(Background|Objectives?|Purpose|Methods?|Results?|Conclusions?)"
+            r"(?::\s*|\s+(?=[A-Z]))",
+            text,
+        )
+    )
+    sections = {}
+    for i, match in enumerate(headings):
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+        sections.setdefault(match[1].lower(), []).append(text[match.end() : end].strip())
+    item["abstract_sections"] = sections
+
+
+def med_query(query: str) -> str:
+    """对整条表达式限制来源，尤其要括住批量 EXT_ID 的 OR 条件。"""
+    return f"({query}) AND (SRC:MED)"
+
+
+def med_results(rows):
+    """拒绝有明确非 MED 标记的结果，防止同号的其他来源参与 PMID 核对。"""
+    return [r for r in rows if isinstance(r, dict) and r.get("source", "MED") == "MED"]
 
 
 def europepmc(query: str, max_n: int) -> list[dict]:
-    j = apilib.http_json(EUROPEPMC_SEARCH, params={
-        "query": f"({query}) AND (SRC:MED)", "format": "json",
-        "pageSize": max_n, "resultType": "core"})
+    j = apilib.http_json(
+        EUROPEPMC_SEARCH,
+        params={
+            "query": med_query(query),
+            "format": "json",
+            "pageSize": max_n,
+            "resultType": "core",
+        },
+    )
     out = []
-    for r in j.get("resultList", {}).get("result", []):
+    for r in med_results(j.get("resultList", {}).get("result", [])):
         ptl = r.get("pubTypeList") or {}
         item = {
             "source": "europepmc",
-            "title": _clip(r.get("title"), 300),
+            "title": _clip(r.get("title")),
             "authors": _clip(r.get("authorString"), 200),
             "year": r.get("pubYear"),
             "journal": r.get("journalTitle") or "",
@@ -126,7 +202,8 @@ def europepmc(query: str, max_n: int) -> list[dict]:
             "abstract": _clip(r.get("abstractText")),
             "url": f"https://europepmc.org/article/{r.get('source', 'MED')}/{r.get('id')}",
         }
-        item["study_type"] = classify_study(item)
+        item["retracted"] = True if "retracted publication" in str(item["pubtype"]).casefold() else None
+        _abstract_fields(item)
         out.append(item)
     return out
 
@@ -144,30 +221,33 @@ def openalex(query: str, max_n: int) -> list[dict]:
                     pos[i] = word
             abstract = " ".join(pos[i] for i in sorted(pos))
         venue = ((r.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
-        auths = [a["author"]["display_name"] for a in r.get("authorships", [])[:4]
-                 if a.get("author", {}).get("display_name")]
+        auths = [
+            a["author"]["display_name"]
+            for a in r.get("authorships", [])[:4]
+            if a.get("author", {}).get("display_name")
+        ]
         item = {
             "source": "openalex",
-            "title": _clip(r.get("display_name"), 300),
+            "title": _clip(r.get("display_name")),
             "authors": ", ".join(auths),
             "year": r.get("publication_year"),
             "journal": venue,
             "doi": (r.get("doi") or "").replace("https://doi.org/", ""),
-            "pmid": None, "pmcid": None,
+            "pmid": ((r.get("ids") or {}).get("pmid") or "").rstrip("/").split("/")[-1] or None,
+            "pmcid": None,
             "cited_by": r.get("cited_by_count"),
             "oa": bool((r.get("open_access") or {}).get("is_oa")),
             "retracted": r.get("is_retracted"),
             "abstract": _clip(abstract),
             "url": r.get("id"),
         }
-        item["study_type"] = classify_study(item)
+        _abstract_fields(item)
         out.append(item)
     return out
 
 
 def crossref(query: str, max_n: int) -> list[dict]:
-    j = apilib.http_json(CROSSREF_SEARCH, params={
-        "query.bibliographic": query, "rows": max_n})
+    j = apilib.http_json(CROSSREF_SEARCH, params={"query.bibliographic": query, "rows": max_n})
     out = []
     for r in j.get("message", {}).get("items", []):
         year = None
@@ -176,42 +256,61 @@ def crossref(query: str, max_n: int) -> list[dict]:
             if dp and dp[0] and dp[0][0]:
                 year = dp[0][0]
                 break
-        auths = [f"{a.get('given', '')} {a.get('family', '')}".strip()
-                 for a in r.get("author", [])[:4]]
+        auths = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in r.get("author", [])[:4]]
         item = {
             "source": "crossref",
-            "title": _clip((r.get("title") or [""])[0], 300),
+            "title": _clip((r.get("title") or [""])[0]),
             "authors": ", ".join(auths),
             "year": year,
             "journal": (r.get("container-title") or [""])[0] if r.get("container-title") else "",
             "doi": r.get("DOI"),
-            "pmid": None, "pmcid": None,
+            "pmid": None,
+            "pmcid": None,
             "cited_by": r.get("is-referenced-by-count"),
             "oa": None,
             "type": r.get("type"),
             "abstract": _clip(r.get("abstract")),
             "url": r.get("URL"),
         }
-        item["study_type"] = classify_study(item)
+        _abstract_fields(item)
         out.append(item)
     return out
 
 
 def fulltext(pmcid: str, out_path: str | None) -> int:
-    pmcid = pmcid.upper()
-    if not pmcid.startswith("PMC"):
+    pmcid = pmcid.strip().upper()
+    if pmcid.isdigit():
         pmcid = "PMC" + pmcid
-    raw = apilib.http_bytes(EUROPEPMC_FULLTEXT.format(pmcid=pmcid))
-    xml = raw.decode("utf-8", "replace")
-    xml = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", xml, flags=re.S)
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", xml)).strip()
-    if out_path:
-        pathlib.Path(out_path).write_text(text, "utf-8")
-        print(json.dumps({"code": 0, "pmcid": pmcid, "chars": len(text),
-                          "written": out_path}))
-    else:
-        print(json.dumps({"code": 0, "pmcid": pmcid, "chars": len(text), "text": text[:60000]},
-                         ensure_ascii=False))
+    if not re.fullmatch(r"PMC\d+", pmcid):
+        print(json.dumps({"code": "INVALID_PMCID"}))
+        return 2
+    try:
+        raw = apilib.http_bytes(EUROPEPMC_FULLTEXT.format(pmcid=pmcid))
+        article = ET.fromstring(raw)
+        body = next((e for e in article.iter() if e.tag.split("}")[-1] == "body"), None)
+        if (
+            article.tag.split("}")[-1] != "article"
+            or body is None
+            or not "".join(body.itertext()).strip()
+        ):
+            print(json.dumps({"code": "NO_ARTICLE_BODY", "pmcid": pmcid}))
+            return 1
+        text = " ".join(" ".join(article.itertext()).split())
+        report = {"code": 0, "pmcid": pmcid, "chars": len(text)}
+        if out_path:
+            with pathlib.Path(out_path).open("x", encoding="utf8") as output:
+                output.write(text)
+            report["written"] = out_path
+        else:
+            report["text"] = text
+    except (ET.ParseError, OSError, ValueError) as exc:
+        print(
+            json.dumps(
+                {"code": "FULLTEXT_ERROR", "pmcid": pmcid, "message": str(exc)}, ensure_ascii=False
+            )
+        )
+        return 1
+    print(json.dumps(report, ensure_ascii=False))
     return 0
 
 
@@ -220,8 +319,7 @@ def main(argv=None) -> int:
     ap.add_argument("query", help="英文检索式，或子命令 fulltext")
     ap.add_argument("pmcid", nargs="?", help="fulltext 子命令的 PMCID")
     ap.add_argument("--max", type=int, default=8)
-    ap.add_argument("--source", default="all",
-                    choices=["all", "europepmc", "openalex", "crossref"])
+    ap.add_argument("--source", default="all", choices=["all", "europepmc", "openalex", "crossref"])
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
 
@@ -233,8 +331,11 @@ def main(argv=None) -> int:
         return fulltext(a.pmcid, a.out)
 
     if a.max < 1 or a.max > 100:
-        print(json.dumps({"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"},
-                         ensure_ascii=False))
+        print(
+            json.dumps(
+                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, ensure_ascii=False
+            )
+        )
         return 2
 
     sources = {
@@ -251,13 +352,24 @@ def main(argv=None) -> int:
             results[name] = fn(a.query, a.max)
             statuses[name] = "ok" if results[name] else "empty"
         except Exception as e:  # noqa: BLE001
-            results[name] = []
             statuses[name] = "error"
             results[name] = [{"error": str(e)}]
-    flat = {name: rows for name, rows in results.items() if name in sources}
-    merged = merge_results(flat)
-    print(json.dumps({"query": a.query, "source_status": statuses,
-                      "results": results, "merged": merged}, ensure_ascii=False))
+    merged = merge_results(results)
+    report = {"query": a.query, "source_status": statuses, "results": results, "merged": merged}
+    if a.out:
+        try:
+            with pathlib.Path(a.out).open("x", encoding="utf8") as output:
+                json.dump(report, output, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            print(json.dumps({"code": "OUTPUT_ERROR", "message": str(exc)}, ensure_ascii=False))
+            return 1
+        report = {
+            "source_status": statuses,
+            "written": a.out,
+            "count": len(merged),
+            "index": [{k: row.get(k) for k in ("doi", "pmid", "title", "screening")} for row in merged],
+        }
+    print(json.dumps(report, ensure_ascii=False))
     return 0 if any(status in ("ok", "empty") for status in statuses.values()) else 1
 
 

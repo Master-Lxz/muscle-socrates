@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import json
 import re
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -29,19 +30,50 @@ MIXIN_TAB = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27,
              21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]
 
 
+def read_cookie_state() -> tuple[dict[str, str], str | None]:
+    """返回凭证和不含文件正文的错误说明。缺少文件是正常的匿名状态。"""
+    try:
+        data = json.loads(COOKIE_FILE.read_text("utf-8-sig"))
+        if not isinstance(data, dict) or not isinstance(data.get("cookies"), list):
+            raise ValueError
+        cookies = {}
+        for row in data["cookies"]:
+            name, value = row["name"], row["value"]
+            if (not isinstance(name, str) or not name.strip() or not isinstance(value, str)
+                    or any(c in name + value for c in "\r\n\x00") or name in cookies):
+                raise ValueError
+            cookies[name] = value
+        return cookies, None
+    except FileNotFoundError:
+        return {}, None
+    except OSError:
+        return {}, "B 站凭证文件无法读取，请检查文件与权限。"
+    except (ValueError, KeyError, TypeError, RecursionError):
+        # ValueError 包括 JSONDecodeError 和 UnicodeDecodeError。
+        return {}, "B 站凭证文件内容损坏或格式不正确。保留原文件，按需重新扫码。"
+
+
 def load_cookies() -> dict:
-    if COOKIE_FILE.exists():
-        data = json.loads(COOKIE_FILE.read_text("utf-8"))
-        return {c["name"]: c["value"] for c in data.get("cookies", [])}
-    return {}
+    """兼容只需要字典的搜索、字幕等调用方。"""
+    return read_cookie_state()[0]
 
 
 def save_cookies(cookies: dict) -> None:
-    CRED_DIR.mkdir(exist_ok=True)
+    """在同一目录写好临时文件后替换，写入失败时不截断原登录态。"""
+    COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                "cookies": [{"name": k, "value": v, "domain": ".bilibili.com"}
                            for k, v in sorted(cookies.items())]}
-    COOKIE_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=COOKIE_FILE.parent,
+                                         prefix=".bilibili-", delete=False) as stream:
+            temp = Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+        temp.replace(COOKIE_FILE)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def has_sessdata(cookies: dict) -> bool:
@@ -49,11 +81,7 @@ def has_sessdata(cookies: dict) -> bool:
 
 
 def fresh_identity() -> dict:
-    """铸造全新匿名身份：buvid3/4（finger/spi）+ b_nut（主站下发）。
-
-    风控挑战（data 只有 v_voucher）后换新身份重试用。返回值=已落盘的合并结果
-    （新匿名身份 + 原有登录态），确保重试时不丢 SESSDATA。
-    """
+    """仅取公开会话字段。匿名请求不读写账户身份，不能覆盖用户的登录文件。"""
     fresh: dict = {}
     try:
         j = http_json("https://api.bilibili.com/x/frontend/finger/spi")
@@ -68,15 +96,11 @@ def fresh_identity() -> dict:
                 kv = c.split(";", 1)[0]
                 if "=" in kv:
                     k, v = kv.split("=", 1)
-                    fresh.setdefault(k.strip(), v.strip())
+                    if k.strip() in ("buvid3", "buvid4", "b_nut"):
+                        fresh.setdefault(k.strip(), v.strip())
     except Exception:  # noqa: BLE001
         pass
-    # 合并落盘：只刷新匿名身份字段，绝不能覆盖掉已存的 SESSDATA 等登录态
-    merged = load_cookies()
-    merged.update(fresh)
-    if fresh.get("buvid3"):
-        save_cookies(merged)
-    return merged
+    return fresh
 
 
 def ensure_buvid(cookies: dict) -> dict:

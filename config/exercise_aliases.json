@@ -1,0 +1,22 @@
+{
+  "深蹲": ["squat", "squats"],
+  "杠铃深蹲": ["barbell squat", "barbell squats"],
+  "徒手深蹲": ["bodyweight squat", "bodyweight squats"],
+  "卧推": ["bench press"],
+  "杠铃卧推": ["barbell bench press"],
+  "哑铃卧推": ["dumbbell bench press"],
+  "史密斯卧推": ["smith machine bench press"],
+  "哑铃地板卧推": ["dumbbell floor press"],
+  "硬拉": ["deadlift", "deadlifts"],
+  "划船": ["row", "rowing"],
+  "引体向上": ["pull-up", "pull up", "pullup", "引体"],
+  "俯卧撑": ["push-up", "push up", "pushup"],
+  "推举": ["overhead press", "肩推"],
+  "弯举": ["biceps curl", "bicep curl"],
+  "臀推": ["hip thrust"],
+  "弓步": ["lunge", "弓箭步"],
+  "肌酸": ["creatine", "creatine monohydrate", "一水肌酸"],
+  "蛋白粉": ["protein powder", "乳清蛋白粉", "whey protein"],
+  "增肌": ["muscle hypertrophy", "肌肉增长"],
+  "减脂": ["fat loss", "降低体脂"]
+}

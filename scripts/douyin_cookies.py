@@ -20,6 +20,7 @@ import argparse
 import json
 import pathlib
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -32,18 +33,27 @@ def load() -> dict | None:
     if not CRED.exists():
         return None
     try:
-        data = json.loads(CRED.read_text("utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(CRED.read_text("utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
         # 凭证损坏时让 status/check 给出可操作的失败，而不是堆栈退出。
         return None
     return data if isinstance(data, dict) else None
 
 
 def save(cookies: list[dict]) -> None:
-    CRED.parent.mkdir(exist_ok=True)
-    CRED.write_text(json.dumps(
-        {"updated": time.strftime("%Y-%m-%dT%H:%M:%S"), "cookies": cookies},
-        ensure_ascii=False, indent=2), "utf-8")
+    """在同一目录写好临时文件后替换，写入失败时不截断已有凭证。"""
+    CRED.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"updated": time.strftime("%Y-%m-%dT%H:%M:%S"), "cookies": cookies}
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=CRED.parent,
+                                         prefix=".douyin-", delete=False) as stream:
+            temp = pathlib.Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+        temp.replace(CRED)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def cmd_check() -> dict:
@@ -58,7 +68,7 @@ def cmd_check() -> dict:
     by = {c.get("name"): c for c in raw_cookies
           if isinstance(c, dict) and isinstance(c.get("name"), str)}
     sid = by.get("sessionid_ss") or by.get("sessionid")
-    if not isinstance(sid, dict) or not sid.get("value"):
+    if not isinstance(sid, dict) or not isinstance(sid.get("value"), str) or not sid["value"]:
         return {"valid": False, "reason": "缺 sessionid/sessionid_ss —— 未登录或登录态丢失，请重新扫码"}
     exp = sid.get("expires") or 0
     # Playwright 用 -1 表示 session cookie；只有正数才是 Unix 过期时间。
@@ -69,16 +79,16 @@ def cmd_check() -> dict:
     if exp > 0 and exp < time.time():
         return {"valid": False, "reason": "sessionid 已过期，请重新扫码"}
     ttwid = by.get("ttwid")
-    if not isinstance(ttwid, dict) or not ttwid.get("value"):
+    if not isinstance(ttwid, dict) or not isinstance(ttwid.get("value"), str) or not ttwid["value"]:
         return {"valid": False, "reason": "缺 ttwid —— 请从登录用的浏览器重新完整导出（含 ttwid）"}
     return {"valid": True, "cookies": len(by), "updated": data.get("updated"),
-            "note": "登录态有效；过期通常在数周后，check 失败就重新扫码"}
+            "note": "本地字段与期限检查通过，未联网确认登录状态。"}
 
 
 def cmd_to_playwright(out: str) -> str:
     data = load()
     if not data:
-        raise SystemExit(f"凭证文件不存在: {CRED}")
+        raise ValueError(f"凭证文件不存在或无法解析: {CRED}")
     cookies = [c for c in data.get("cookies", []) if isinstance(c, dict)
                and isinstance(c.get("name"), str) and isinstance(c.get("value"), str)]
     pw = {"cookies": [{"name": c["name"], "value": c["value"],
@@ -88,7 +98,8 @@ def cmd_to_playwright(out: str) -> str:
                        "httpOnly": False, "secure": True, "sameSite": "Lax"}
                       for c in cookies],
           "origins": []}
-    pathlib.Path(out).write_text(json.dumps(pw, ensure_ascii=False, indent=2), "utf-8")
+    with pathlib.Path(out).open("x", encoding="utf-8") as stream:
+        json.dump(pw, stream, ensure_ascii=False, indent=2)
     return out
 
 
@@ -101,7 +112,7 @@ def _keep(c_domain: str) -> bool:
 
 
 def cmd_from_playwright(src: str) -> dict:
-    pw = json.loads(pathlib.Path(src).read_text("utf-8"))
+    pw = json.loads(pathlib.Path(src).read_text("utf-8-sig"))
     if not isinstance(pw, dict):
         raise ValueError("Playwright storage_state 根节点必须是对象")
     raw_cookies = pw.get("cookies", [])
@@ -153,25 +164,29 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     apilib.stdout_utf8()
-    if a.cmd == "check":
-        result = cmd_check()
-        print(json.dumps(result, ensure_ascii=False))
-        return 0 if result["valid"] else 2
-    if a.cmd == "init":
-        save([])
-        print(f"已生成空模板: {CRED}")
+    try:
+        if a.cmd == "check":
+            result = cmd_check()
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["valid"] else 2
+        if a.cmd == "init":
+            save([])
+            print(f"已生成空模板: {CRED}")
+            return 0
+        if a.cmd == "to-playwright":
+            print(json.dumps({"code": 0, "written": cmd_to_playwright(a.out)}, ensure_ascii=False))
+            return 0
+        if a.cmd == "from-playwright":
+            r = cmd_from_playwright(a.src)
+        elif a.cmd == "from-netscape":
+            r = cmd_from_netscape(a.src)
+        else:
+            return 1
+        print(json.dumps({"code": 0, "imported_from": a.src, **r}, ensure_ascii=False))
         return 0
-    if a.cmd == "to-playwright":
-        print(json.dumps({"code": 0, "written": cmd_to_playwright(a.out)}, ensure_ascii=False))
-        return 0
-    if a.cmd == "from-playwright":
-        r = cmd_from_playwright(a.src)
-    elif a.cmd == "from-netscape":
-        r = cmd_from_netscape(a.src)
-    else:
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"code": -1, "message": str(exc)}, ensure_ascii=False))
         return 1
-    print(json.dumps({"code": 0, "imported_from": a.src, **r}, ensure_ascii=False))
-    return 0
 
 
 if __name__ == "__main__":

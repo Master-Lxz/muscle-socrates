@@ -1,17 +1,16 @@
 """B站扫码登录：终端出二维码 → 用户B站APP扫码 → 自动保存 Cookie（含 SESSDATA）。
 
 用法: python bilibili_login.py
-二维码渲染优先用 qrcode 库，没有会自动 `pip install --user qrcode`（纯 Python）；
-装不上时打印登录链接，可用任意二维码生成器转出再扫。
+可选 qrcode 库只用于终端显示。缺少依赖时打印一次性链接，仍等待扫码确认。
 Cookie 存 credentials/bilibili.json —— 勿外传、勿提交 git。
 """
 from __future__ import annotations
 
 import json
 import pathlib
-import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -27,27 +26,20 @@ WAIT_MSG = {86101: "等待扫码…", 86090: "已扫码，请在手机上确认�
 def show_qr(url: str) -> None:
     try:
         import qrcode  # type: ignore
-    except ImportError:
-        print("未检测到 qrcode 库，自动安装（纯 Python 包，几秒）…")
-        try:
-            subprocess.run([sys.executable, "-m", "pip", "install", "--user", "--quiet",
-                            "--disable-pip-version-check", "qrcode"], check=True)
-            import qrcode  # type: ignore
-        except Exception as e:  # noqa: BLE001
-            print(f"自动安装失败（{e}）。请手动 `pip install qrcode` 后重跑，")
-            print("或用任意二维码生成器把下面链接转成二维码再用B站APP扫：")
-            print(url)
-            sys.exit(1)
-    qr = qrcode.QRCode(border=1)
-    qr.add_data(url)
-    qr.print_ascii(invert=True)
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.print_ascii(invert=True)
+    except (ImportError, AttributeError, UnicodeError, OSError, ValueError, RuntimeError):
+        print("终端二维码不可用。请仅在本机将下方一次性链接转成二维码，勿转发或提交给在线生成器。")
+        print("如需终端渲染，可自行运行 python -m pip install qrcode。本次继续等待扫码。")
+        print(url, flush=True)
 
 
 def poll_once(qrcode_key: str) -> dict | None:
     """单轮询循环直到成功/过期。返回 cookie dict；过期/超时返回 None。"""
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        req = urllib.request.Request(f"{POLL}?qrcode_key={qrcode_key}",
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        req = urllib.request.Request(POLL + "?" + urllib.parse.urlencode({"qrcode_key": qrcode_key}),
                                      headers={"User-Agent": apilib.UA})
         with urllib.request.urlopen(req, timeout=15) as resp:
             body = json.loads(resp.read().decode("utf-8"))
@@ -60,11 +52,12 @@ def poll_once(qrcode_key: str) -> dict | None:
                 if "=" in kv:
                     k, v = kv.split("=", 1)
                     cookies[k.strip()] = v.strip()
-            if not cookies:  # 兜底：确认后的跳转 url 里也带 cookie
+            if not cookies.get("SESSDATA"):  # 部分响应只在回跳 URL 中给出会话字段
                 for part in body["data"].get("url", "").split("?")[-1].split("&"):
                     if "=" in part:
                         k, v = part.split("=", 1)
-                        cookies[k] = v
+                        if k in ("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"):
+                            cookies[k] = v
             return cookies
         if code == 86038:
             return None  # 过期 → 外层重新生成
@@ -75,7 +68,16 @@ def poll_once(qrcode_key: str) -> dict | None:
 
 def main() -> int:
     apilib.stdout_utf8()
-    while True:
+    try:
+        return login()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # 错误信息可能带有登录 URL，禁止原样回显。
+        print(f"登录未完成（{type(exc).__name__}），请检查网络、响应和凭证目录。", file=sys.stderr)
+        return 1
+
+
+def login() -> int:
+    for attempt in range(2):
         j = apilib.http_json(GENERATE)
         qrcode_key, qr_url = j["data"]["qrcode_key"], j["data"]["url"]
         print("请用 B站APP 扫码登录（180 秒内有效）：")
@@ -83,7 +85,11 @@ def main() -> int:
         cookies = poll_once(qrcode_key)
         if cookies and cookies.get("SESSDATA"):
             break
-        print("\n未完成/已过期，重新生成二维码…")
+        if attempt == 0:
+            print("\n未完成或已过期，再生成一次二维码…")
+    else:
+        print("\n本次登录未完成，未修改已有凭证。需要时可重新运行 bili-login。")
+        return 1
     cookies = bili_lib.ensure_buvid(cookies)
     bili_lib.save_cookies(cookies)
     saved = ", ".join(sorted(k for k in cookies
