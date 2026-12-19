@@ -16,10 +16,10 @@
 
 | 你想解决的问题 | 支持的功能 | 入口与用法 |
 |---|---|---|
-| 蛋白粉、肌酸有用吗？ | 检索 Europe PMC、OpenAlex、Crossref，核验 DOI、PMID 与撤稿标记，核对摘要、数值和适用人群 | [文献问答](references/knowledge.md) · [证据核查](references/evidence.md) · `paper` / `verify` / `evidence` |
+| 蛋白粉、肌酸有用吗？ | 检索 Europe PMC、OpenAlex、Crossref，核验 DOI、PMID 与撤稿标记，核对摘要、数值和适用人群；内置肌酸、蛋白粉、热量缺口、训练量/频率、咖啡因等高频主张线索，快答与深挖按需加载 | [快答流程](references/knowledge.md) · [证据评价](references/evidence.md) · [深挖与建库](references/evidence-deep.md) · `paper` / `verify` / `evidence` |
 | 深蹲怎么练，两位教练为什么说法不同？ | 查找 B 站教学，按需补充抖音。核对作者、字幕时间点、研究与本人记录，区分作者观点和观众评论 | [动作教学](references/movement.md) · [观点对照](references/debate.md) · `bili-search` / `bili-fetch` / `whitelist` / `debate` |
 | 每周四天，只有哑铃，怎么安排胸背？ | 按目标、训练经验、器械、时间和排除项生成计划，管理个人档案，换算能量和营养素 | [私人教练](references/coaching.md) · `profile` / `plan` / `nutrition` |
-| 卧推多做了几次，该加重吗？ | 记录组次、负重、末组余力和训练条件，比较表现，结合反馈调整训练量，保存、对照或恢复计划版本 | [训练复盘](references/progress.md) · `log` / `review` / `checkin` / `plans` |
+| 卧推多做了几次，该加重吗？ | 记录组次、负重、末组余力和训练条件，支持 70+ 常见动作中英文别名与历史记录兼容（不同器械与变式不误合并），结合反馈调整训练量，保存、对照或恢复计划版本 | [训练复盘](references/progress.md) · `log` / `review` / `checkin` / `plans` |
 | 训记数据能迁移吗？ | 本地预览训记 v2 JSON、逐组 CSV 和原生备份。核对单位、未完成组、重复记录后再导入 | [导入与导出](references/import.md) · `import` / `export` |
 | 最近几周的训练与体重有什么变化？ | 生成可展开的离线 HTML 周报、月报，按需加入体重、睡眠与疲劳趋势 | [进度与报告](references/progress.md) · `report` |
 | 上午和下午训练，哪个更适合我？ | 预先确定低风险日常变量和观察指标，成对随机安排，检查执行与缺失情况，允许结果不确定 | [Muscle Lab 个人实验](references/lab.md) · `lab` |
@@ -37,7 +37,7 @@ python scripts/socrates.py demo --out 加重判断.html
 python scripts/socrates.py report week --demo --wellness --out 周报试用.html
 ```
 
-打开加重判断页面，切换器械、记录完整度和恢复状态，观察同样的成绩为什么会得到不同建议。用 `python scripts/socrates.py -h` 查看全部命令，子命令也支持 `-h`。工具每次启动新会话时请直接用 `python "<技能根>/scripts/socrates.py" status --offline`，将占位符换成实际绝对路径。
+打开加重判断页面，切换器械、记录完整度和恢复状态，观察同样的成绩为什么会得到不同建议。用 `python scripts/socrates.py -h` 查看全部命令，子命令也支持 `-h`。任意子命令前后加上 `--compact` 可输出紧凑单行 JSON（保留全部字段），适合 Agent 调用节省上下文。工具每次启动新会话时请直接用 `python "<技能根>/scripts/socrates.py" status --offline`，将占位符换成实际绝对路径。
 
 ## 安装与更新
 
