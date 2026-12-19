@@ -106,5 +106,90 @@
       "aged 19-78 y"
     ],
     "reviewed": "2026-12-12"
+  },
+  {
+    "id": "CREATINE-SAFETY-DOSE",
+    "topic": "肌酸 一水肌酸 补剂 安全性 剂量 增肌 力量 creatine supplementation safety dose",
+    "claim": "该立场文件指出，健康个体短期及长期补充肌酸（最高每日 30 克、持续 5 年）安全且耐受良好，常规低剂量膳食摄入（如每日 3 克）可能带来健康益处。",
+    "population": "健康个体及多种临床人群（本库按健康成年训练者使用）",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "安全性与剂量",
+    "design": "学会立场文件",
+    "caveat": "高剂量上限并非日常训练推荐；本条源自立场综述摘要，未给出单独 Meta 效应量，肾功能异常或特殊疾病人群需咨询医生。",
+    "pmid": "28615996",
+    "doi": "10.1186/s12970-017-0173-z",
+    "year": 2017,
+    "title": "International Society of Sports Nutrition position stand: safety and efficacy of creatine supplementation in exercise, sport, and medicine.",
+    "anchors": [
+      "supplementation (up to 30 g/day for 5 years) is safe and well-tolerated in healthy individuals",
+      "habitual low dietary creatine ingestion (e.g., 3 g/day)"
+    ],
+    "reviewed": "2026-12-19"
+  },
+  {
+    "id": "ENERGY-DEFICIT-LM",
+    "topic": "减脂 热量缺口 能量缺口 瘦体重 掉肌肉 保肌 energy deficit fat loss lean mass",
+    "claim": "Meta 分析显示，长期抗阻训练伴随热量缺口会削弱瘦体重增长但力量增长相近；Meta 回归提示每日约 500 千卡缺口会阻碍瘦体重增长。",
+    "population": "进行 ≥3 周抗阻训练与能量缺口干预的成年随机对照试验受试者",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "瘦体重与力量",
+    "design": "系统综述与 Meta 分析",
+    "caveat": "属群体回归估计，瘦体重变化受蛋白摄入、初始体脂率及训练经验影响，不能将每日 500 千卡视为人人相同的固定红线。",
+    "pmid": "34623696",
+    "doi": "10.1111/sms.14075",
+    "year": 2022,
+    "title": "Energy deficiency impairs resistance training gains in lean mass but not strength: A meta-analysis and meta-regression.",
+    "anchors": [
+      "LM gains were impaired",
+      "strength gains were comparable",
+      "energy deficit of ~500 kcal · day -1 prevented gains in LM"
+    ],
+    "reviewed": "2026-12-19"
+  },
+  {
+    "id": "RT-FREQUENCY",
+    "topic": "训练频率 每周几练 分化 增肌 肌肥大 训练量匹配 training frequency hypertrophy volume-equated",
+    "claim": "纳入 25 项研究的 Meta 分析表明，在总训练量匹配时，抗阻训练频率对增肌无显著或有意义的差异。",
+    "population": "健康成年抗阻训练干预研究（含上下肢与有训练经验人群）",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "增肌",
+    "design": "系统综述与 Meta 分析",
+    "caveat": "结论前提是周总训练量匹配；非等量研究中更高频率略有优势但效应不大，单次集中过多组数仍需考虑疲劳与动作质量。",
+    "pmid": "30558493",
+    "doi": "10.1080/02640414.2018.1555906",
+    "year": 2019,
+    "title": "How many times per week should a muscle be trained to maximize muscle hypertrophy? A systematic review and meta-analysis of studies examining the effects of resistance training frequency.",
+    "anchors": [
+      "a total of 25 studies",
+      "resistance training frequency does not significantly or meaningfully impact muscle hypertrophy when volume is equated."
+    ],
+    "reviewed": "2026-12-19"
+  },
+  {
+    "id": "CAFFEINE-PERFORMANCE",
+    "topic": "咖啡因 氮泵 运动表现 剂量 补剂 时机 caffeine exercise performance dose timing",
+    "claim": "该立场文件总结，每公斤体重 3 至 6 毫克咖啡因可一致改善运动表现，最常见补充时机为训练前 60 分钟。",
+    "population": "健康运动人群（含受训与未受训个体，本库按成年训练者使用）",
+    "constraints": {
+      "adult": "yes"
+    },
+    "outcome": "运动表现",
+    "design": "学会立场文件",
+    "caveat": "个体代谢与习惯摄入量差异明显，可能影响睡眠或诱发焦虑；极高剂量（如 9 mg/kg）副作用率高且非必需，晚间训练及敏感人群需谨慎。",
+    "pmid": "33388079",
+    "doi": "10.1186/s12970-020-00383-4",
+    "year": 2021,
+    "title": "International society of sports nutrition position stand: caffeine and exercise performance.",
+    "anchors": [
+      "improve exercise performance when consumed in doses of 3-6 mg/kg body mass.",
+      "The most commonly used timing of caffeine supplementation is 60 min pre-exercise."
+    ],
+    "reviewed": "2026-12-19"
   }
 ]

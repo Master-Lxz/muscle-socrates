@@ -81,12 +81,20 @@ def clean_context(data):
     return result
 
 
-def compare(a, b, *, vary=None):
+def compare(a, b, *, vary=None, aliases=None):
     """按记录中的条件严格配对。个人实验仅豁免预先指定的单一变量。"""
     differences, missing = [], []
     first, second = a.get("context", {}), b.get("context", {})
     loads = [[s["kg"] for s in r["sets"]] for r in (a, b)]
-    if a["exercise"] != b["exercise"]:
+    if aliases:
+        ex_a, ex_b = (
+            aliases.get(" ".join(unicodedata.normalize("NFKC", r["exercise"]).split()).casefold(),
+                        " ".join(unicodedata.normalize("NFKC", r["exercise"]).split()))
+            for r in (a, b)
+        )
+    else:
+        ex_a, ex_b = a["exercise"], b["exercise"]
+    if ex_a != ex_b:
         differences.append("exercise")
     if a["date"] == b["date"]:
         differences.append("day")

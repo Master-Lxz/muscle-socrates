@@ -179,3 +179,33 @@ class EvidenceTests(Sandbox):
             cache = evidence.preload([self.card, self.card, other])
             self.assertEqual(cache, {"1234": {"pmid": "1234"}, self.card["pmid"]: self.paper})
             service.assert_called_once_with("EXT_ID:26605807 OR EXT_ID:1234", 2)
+
+    def test_new_claims_schema_and_search(self):
+        catalog = evidence.catalog(self.root)
+        expected = {
+            "CREATINE-SAFETY-DOSE": "肌酸",
+            "ENERGY-DEFICIT-LM": "热量缺口",
+            "RT-FREQUENCY": "训练频率",
+            "CAFFEINE-PERFORMANCE": "咖啡因",
+        }
+        with patch.object(evidence.search_papers, "europepmc", side_effect=AssertionError):
+            for claim_id, query in expected.items():
+                with self.subTest(claim_id=claim_id, query=query):
+                    self.assertIn(claim_id, catalog)
+                    card = catalog[claim_id]
+                    self.assertEqual(evidence.validate(card), card)
+                    self.assertEqual(evidence.numbers(card["claim"]) - evidence.numbers(" ".join(card["anchors"])), set())
+                    out = self.cli("evidence", "search", query)
+                    ids = [r["card"]["id"] for r in out["results"]]
+                    self.assertIn(claim_id, ids)
+                    self.assertTrue(
+                        all(r["verification"]["status"] == "not_checked" for r in out["results"])
+                    )
+                    # 未成年人群约束应判为 indirect
+                    minor = self.cli("evidence", "search", query, "--age", 16)
+                    hit = next(r for r in minor["results"] if r["card"]["id"] == claim_id)
+                    self.assertEqual(hit["applicability"]["status"], "indirect")
+                    # 成年人群应判为 criteria_match
+                    adult = self.cli("evidence", "search", query, "--age", 28)
+                    hit = next(r for r in adult["results"] if r["card"]["id"] == claim_id)
+                    self.assertEqual(hit["applicability"]["status"], "criteria_match")

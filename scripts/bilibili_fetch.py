@@ -155,14 +155,16 @@ def main(argv=None) -> int:
         default=None,
         help="结果落盘路径；缺省写到 <技能根>/.cache/，传 - 则把完整 JSON 打到 stdout",
     )
+    ap.add_argument("--compact", action="store_true", help="输出紧凑单行 JSON（保留全部字段）")
     a = ap.parse_args(argv)
 
     apilib.stdout_utf8()
     if not 0 <= a.comments <= 100 or not 0 <= a.bursts <= 50:
         print(
-            json.dumps(
+            apilib.format_json(
                 {"code": "INVALID_ARGS", "message": "--comments 需在 0 到 100，--bursts 需在 0 到 50 之间"},
-                ensure_ascii=False,
+                compact=a.compact,
+                indent=None,
             )
         )
         return 2
@@ -181,7 +183,7 @@ def main(argv=None) -> int:
         else:
             packs.append(pack)
     if not packs:
-        print(json.dumps({"code": 1, "failed": failed}, ensure_ascii=False))
+        print(apilib.format_json({"code": 1, "failed": failed}, compact=a.compact, indent=None))
         return 1
 
     result = packs[0] if len(packs) == 1 else {"videos": packs}
@@ -193,7 +195,7 @@ def main(argv=None) -> int:
         }
 
     if a.out == "-":  # 显式要求全文走 stdout
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(apilib.format_json(result, compact=a.compact, indent=2))
         return 0
     if a.out is None:  # 默认落盘，避免整包字幕/弹幕灌爆上下文
         cache_dir = bili_lib.ROOT / ".cache"
@@ -206,10 +208,10 @@ def main(argv=None) -> int:
             with pathlib.Path(a.out).open("x", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False, indent=2)
         except OSError as exc:
-            print(json.dumps({"code": "OUTPUT_ERROR", "message": str(exc)}, ensure_ascii=False))
+            print(apilib.format_json({"code": "OUTPUT_ERROR", "message": str(exc)}, compact=a.compact, indent=None))
             return 1
     print(
-        json.dumps(
+        apilib.format_json(
             {
                 "code": 0,
                 "written": a.out,
@@ -220,7 +222,8 @@ def main(argv=None) -> int:
                 "danmaku_total": sum(p["danmaku"]["fetched"] for p in packs),
                 "comments_total": sum(len(p["comments"]) for p in packs),
             },
-            ensure_ascii=False,
+            compact=a.compact,
+            indent=None,
         )
     )
     return 0

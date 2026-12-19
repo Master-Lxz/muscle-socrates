@@ -2,6 +2,7 @@
 
 - http_bytes / http_json：带 UA、gzip 解压、简单重试
 - stdout_utf8()：Windows 控制台输出兜底，避免 GBK 编码崩溃
+- format_json()：统一 JSON 输出格式化，支持 --compact 单行紧凑模式
 """
 from __future__ import annotations
 
@@ -55,6 +56,13 @@ def http_bytes(url: str, params: dict | None = None, headers: dict | None = None
 
 def http_json(url: str, **kw) -> dict:
     return json.loads(http_bytes(url, **kw).decode("utf-8", "replace"))
+
+
+def format_json(data, *, compact: bool = False, indent: int | None = 2, allow_nan: bool = True) -> str:
+    """Serialize JSON preserving all fields. compact=True emits single-line output without spaces."""
+    if compact:
+        return json.dumps(data, ensure_ascii=False, indent=None, separators=(",", ":"), allow_nan=allow_nan)
+    return json.dumps(data, ensure_ascii=False, indent=indent, allow_nan=allow_nan)
 
 
 def stdout_utf8() -> None:

@@ -277,12 +277,12 @@ def crossref(query: str, max_n: int) -> list[dict]:
     return out
 
 
-def fulltext(pmcid: str, out_path: str | None) -> int:
+def fulltext(pmcid: str, out_path: str | None, *, compact: bool = False) -> int:
     pmcid = pmcid.strip().upper()
     if pmcid.isdigit():
         pmcid = "PMC" + pmcid
     if not re.fullmatch(r"PMC\d+", pmcid):
-        print(json.dumps({"code": "INVALID_PMCID"}))
+        print(apilib.format_json({"code": "INVALID_PMCID"}, compact=compact, indent=None))
         return 2
     try:
         raw = apilib.http_bytes(EUROPEPMC_FULLTEXT.format(pmcid=pmcid))
@@ -293,7 +293,7 @@ def fulltext(pmcid: str, out_path: str | None) -> int:
             or body is None
             or not "".join(body.itertext()).strip()
         ):
-            print(json.dumps({"code": "NO_ARTICLE_BODY", "pmcid": pmcid}))
+            print(apilib.format_json({"code": "NO_ARTICLE_BODY", "pmcid": pmcid}, compact=compact, indent=None))
             return 1
         text = " ".join(" ".join(article.itertext()).split())
         report = {"code": 0, "pmcid": pmcid, "chars": len(text)}
@@ -305,12 +305,12 @@ def fulltext(pmcid: str, out_path: str | None) -> int:
             report["text"] = text
     except (ET.ParseError, OSError, ValueError) as exc:
         print(
-            json.dumps(
-                {"code": "FULLTEXT_ERROR", "pmcid": pmcid, "message": str(exc)}, ensure_ascii=False
+            apilib.format_json(
+                {"code": "FULLTEXT_ERROR", "pmcid": pmcid, "message": str(exc)}, compact=compact, indent=None
             )
         )
         return 1
-    print(json.dumps(report, ensure_ascii=False))
+    print(apilib.format_json(report, compact=compact, indent=None))
     return 0
 
 
@@ -321,19 +321,20 @@ def main(argv=None) -> int:
     ap.add_argument("--max", type=int, default=8)
     ap.add_argument("--source", default="all", choices=["all", "europepmc", "openalex", "crossref"])
     ap.add_argument("--out", default=None)
+    ap.add_argument("--compact", action="store_true", help="输出紧凑单行 JSON（保留全部字段）")
     a = ap.parse_args(argv)
 
     apilib.stdout_utf8()
     if a.query == "fulltext":
         if not a.pmcid:
-            print(json.dumps({"code": -1, "message": "fulltext 需要 PMCID"}))
+            print(apilib.format_json({"code": -1, "message": "fulltext 需要 PMCID"}, compact=a.compact, indent=None))
             return 1
-        return fulltext(a.pmcid, a.out)
+        return fulltext(a.pmcid, a.out, compact=a.compact)
 
     if a.max < 1 or a.max > 100:
         print(
-            json.dumps(
-                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, ensure_ascii=False
+            apilib.format_json(
+                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, compact=a.compact, indent=None
             )
         )
         return 2
@@ -361,7 +362,7 @@ def main(argv=None) -> int:
             with pathlib.Path(a.out).open("x", encoding="utf8") as output:
                 json.dump(report, output, ensure_ascii=False, indent=2)
         except OSError as exc:
-            print(json.dumps({"code": "OUTPUT_ERROR", "message": str(exc)}, ensure_ascii=False))
+            print(apilib.format_json({"code": "OUTPUT_ERROR", "message": str(exc)}, compact=a.compact, indent=None))
             return 1
         report = {
             "source_status": statuses,
@@ -369,7 +370,7 @@ def main(argv=None) -> int:
             "count": len(merged),
             "index": [{k: row.get(k) for k in ("doi", "pmid", "title", "screening")} for row in merged],
         }
-    print(json.dumps(report, ensure_ascii=False))
+    print(apilib.format_json(report, compact=a.compact, indent=None))
     return 0 if any(status in ("ok", "empty") for status in statuses.values()) else 1
 
 

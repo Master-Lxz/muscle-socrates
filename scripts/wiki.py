@@ -7,6 +7,8 @@ import json
 import re
 import unicodedata
 
+import apilib
+
 
 def field(text, key):
     match = re.search(rf"(?m)^{key}:[ \t]*(.*)$", text)
@@ -83,12 +85,13 @@ def score(query, entry, groups):
     return min(65, overlap * 20)
 
 
-def emit(code, **values):
-    print(json.dumps(dict(code=code, **values), ensure_ascii=False, indent=2))
+def emit(code, *, _compact: bool = False, **values):
+    print(apilib.format_json(dict(code=code, **values), compact=_compact, indent=2))
     return code
 
 
 def execute(args, root):
+    compact = bool(getattr(args, "compact", False))
     folder = root / "wiki"
     items = list(entries(root))
 
@@ -96,17 +99,17 @@ def execute(args, root):
         return {k: v for k, v in entry.items() if k not in {"path", "text"}}
 
     if args.wiki_cmd == "list":
-        return emit(0, count=len(items), entries=[public(e) for e in items])
+        return emit(0, _compact=compact, count=len(items), entries=[public(e) for e in items])
     if args.wiki_cmd == "backup":
         entry = next((e for e in items if e["file"] == args.file), None)
         if not entry:
-            return emit(2, error="需提供现有条目的完整文件名")
+            return emit(2, _compact=compact, error="需提供现有条目的完整文件名")
         history = folder / ".history"
         history.mkdir(exist_ok=True)
         target = history / (dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f_") + entry["file"])
         with target.open("xb") as f:
             f.write(entry["path"].read_bytes())
-        return emit(0, backup=str(target))
+        return emit(0, _compact=compact, backup=str(target))
     config = root / "config" / "exercise_aliases.json"
     groups = json.loads(config.read_text("utf8")) if config.exists() else {}
     query = (args.query if args.wiki_cmd == "search" else args.topic).strip()
@@ -117,7 +120,7 @@ def execute(args, root):
             for s, e in ranked
             if s
         ]
-        return emit(0, query=query, count=len(rows), results=rows)
+        return emit(0, _compact=compact, query=query, count=len(rows), results=rows)
     slug = re.sub(r'[<>:"/\\|?*]', "_", query).strip(" .")
     if (
         not normalized(slug)
@@ -126,10 +129,11 @@ def execute(args, root):
         or re.search(r"[\x00-\x1f]", query)
         or re.match(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", slug)
     ):
-        return emit(2, error="主题无法作为安全文件名")
+        return emit(2, _compact=compact, error="主题无法作为安全文件名")
     if ranked and (ranked[0][0] == 100 or (ranked[0][0] >= 60 and not args.distinct)):
         return emit(
             1,
+            _compact=compact,
             error="存在相近条目，先确认是否同一问题",
             file=ranked[0][1]["file"],
             hint="确属不同主题时可用 --distinct，不能覆盖原文件",
@@ -146,5 +150,5 @@ def execute(args, root):
         with path.open("x", encoding="utf8") as f:
             f.write(template)
     except FileExistsError:
-        return emit(1, error="文件已存在，未覆盖", file=path.name)
-    return emit(0, created=path.name, kind=args.kind, updated=today)
+        return emit(1, _compact=compact, error="文件已存在，未覆盖", file=path.name)
+    return emit(0, _compact=compact, created=path.name, kind=args.kind, updated=today)

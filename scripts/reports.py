@@ -11,7 +11,7 @@ from statistics import mean
 import recovery
 import training
 from training_data import new_file
-from workout_log import alias_map, canonical, day, records, summarize
+from workout_log import alias_map, canonical, canonical_or_raw, day, records, summarize
 
 GROUPS = dict(
     zip(training.MUSCLES, ("胸", "背", "股四头肌", "后侧链", "肩", "肱二头肌", "肱三头肌", "核心"))
@@ -94,7 +94,7 @@ def report_data(args, db, root):
     aliases = alias_map(root)
     name = canonical(args.exercise, aliases) if args.exercise else None
     if name:
-        rows = [r for r in rows if r["exercise"] == name]
+        rows = [r for r in rows if canonical_or_raw(r["exercise"], aliases) == name]
     primary = {
         canonical(ex, aliases): GROUPS[group]
         for gym in training.CATALOG.values()
@@ -108,7 +108,7 @@ def report_data(args, db, root):
     for begin, finish in ranges:
         a, b = begin.isoformat(), finish.isoformat()
         within = [r for r in rows if a <= r["date"] <= b]
-        summary = summarize(within, finish, (finish - begin).days + 1)
+        summary = summarize(within, finish, (finish - begin).days + 1, aliases)
         exercises = summary["exercises"]
         groups = Counter()
         for exercise, data in exercises.items():
@@ -134,8 +134,8 @@ def report_data(args, db, root):
     # 观察窗口内的最后一次训练须落在报告周期内，避免把早期表现当成当期表现。
     trends = {}
     for exercise in periods[-1]["exercises"]:
-        matching = [r for r in rows if r["exercise"] == exercise]
-        trends[exercise] = recovery.trend(matching)
+        matching = [r for r in rows if canonical_or_raw(r["exercise"], aliases) == exercise]
+        trends[exercise] = recovery.trend(matching, aliases=aliases)
     partial = (end + dt.timedelta(days=1)).day != 1 if args.period == "month" else end.weekday() != 6
     return {
         "period": args.period,

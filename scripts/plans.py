@@ -10,7 +10,7 @@ import json
 import recovery
 import training
 from training_data import digest, encode, exists
-from workout_log import alias_map, canonical, exclusions, records
+from workout_log import alias_map, canonical, canonical_or_raw, exclusions, records
 
 
 def save_options(parser):
@@ -109,7 +109,7 @@ def check(db, root, body, date):
     logged = Counter()
     for r in records(db, min(end, dt.date.today()), 7):
         if start.isoformat() <= r["date"] <= end.isoformat():
-            logged[(r["date"], r["exercise"])] += len(r["sets"])
+            logged[(r["date"], canonical_or_raw(r["exercise"], aliases))] += len(r["sets"])
     expected = matched = 0
     details = []
     for session in body["week"]:
@@ -167,12 +167,12 @@ def adapt(body, history, checks, root, weekday=None):
         active = session["weekday"] == weekday
         for ex in session["exercises"]:
             key = canonical(ex["exercise"], aliases)
-            matching = [x for x in history if x["exercise"] == key]
+            matching = [x for x in history if canonical_or_raw(x["exercise"], aliases) == key]
             before = ex["sets"]
             baseline = ex.pop("usual_sets", before)
             ex["sets"] = baseline
-            adj = training.progress(matching, key, baseline, *ex["reps"], target=ex)
-            signal = recovery.trend(matching)
+            adj = training.progress(matching, key, baseline, *ex["reps"], target=ex, aliases=aliases)
+            signal = recovery.trend(matching, aliases=aliases)
             adj["trend"] = signal["status"]
             if active and state["level"] in ("hold", "reduce"):
                 if state["level"] == "reduce":
@@ -238,7 +238,7 @@ def exercise_review(args, db, root, profile):
     review = recovery.review(args, db, root)
     aliases = alias_map(root)
     today = dt.date.today()
-    logs = records(db, today, min(42, args.days), review["exercise"])
+    logs = records(db, today, min(42, args.days), review["exercise"], aliases)
     checks = recovery.checkins(db, today, 3)
     if not any(
         canonical(ex["exercise"], aliases) == review["exercise"]

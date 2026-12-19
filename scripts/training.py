@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from workout_log import alias_map, canonical, exclusions
+from workout_log import alias_map, canonical, canonical_or_raw, exclusions
 from comparability import compare, target_conflicts
 
 MUSCLES = ("chest", "back", "quads", "posterior", "shoulders", "biceps", "triceps", "core")
@@ -64,9 +64,9 @@ def sessions(count):
     return [UPPER, LOWER, *SPLIT] if count == 5 else SPLIT * 2
 
 
-def progress(history, key, target_sets, low, high, *, target=None):
+def progress(history, key, target_sets, low, high, *, target=None, aliases=None):
     """同名动作、相同组数与重量、不同训练日才允许给出加重提示。"""
-    matches = [r for r in history if r["exercise"] == key]
+    matches = [r for r in history if canonical_or_raw(r["exercise"], aliases) == key]
     if not matches:
         return {"action": "baseline", "reason": "无同动作记录，先建立基线"}
     latest = matches[-1]
@@ -77,7 +77,7 @@ def progress(history, key, target_sets, low, high, *, target=None):
         "reason": "先核对器械、动作幅度、重量口径及恢复",
     }
     if len(matches) >= 2:
-        result["comparison"] = compare(matches[-2], latest)
+        result["comparison"] = compare(matches[-2], latest, aliases=aliases)
     if (
         len(matches) >= 2
         and result["comparison"]["different"]
@@ -207,7 +207,7 @@ def generate(values, history, root):
                 "alternatives": [n for n, _ in names if n != name],
             }
             if history is not None:
-                item["adjustment"] = progress(history, key, sets, low, high, target=item)
+                item["adjustment"] = progress(history, key, sets, low, high, target=item, aliases=aliases)
             elapsed_s += cost_s
             usage[group] += 1
             totals[group] += sets

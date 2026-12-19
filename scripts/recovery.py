@@ -98,7 +98,7 @@ def readiness(checks, end):
     return output("no_flag", "本次已填的主观反馈未触发保守调整，仍需核实实际状态。")
 
 
-def trend(rows):
+def trend(rows, *, aliases=None):
     """给出可解释的表现序列。遇到同日多次、不可比条件即截断。"""
     if len(rows) < 2:
         return {
@@ -109,12 +109,12 @@ def trend(rows):
     counts = {}
     for r in rows:
         counts[r["date"]] = counts.get(r["date"], 0) + 1
-    pair = compare(rows[-2], rows[-1])
+    pair = compare(rows[-2], rows[-1], aliases=aliases)
     series = [rows[-1]]
     for previous in reversed(rows[:-1]):
         if counts[previous["date"]] != 1 or counts[series[-1]["date"]] != 1:
             break
-        if compare(previous, series[-1])["status"] != "comparable":
+        if compare(previous, series[-1], aliases=aliases)["status"] != "comparable":
             break
         series.append(previous)
     series.reverse()
@@ -136,9 +136,10 @@ def trend(rows):
 
 def review(args, db, root):
     end = day(args.end)
-    name = canonical(args.exercise, alias_map(root))
-    rows = records(db, end, args.days, name)
-    signal = trend(rows)
+    aliases = alias_map(root)
+    name = canonical(args.exercise, aliases)
+    rows = records(db, end, args.days, name, aliases)
+    signal = trend(rows, aliases=aliases)
     state = readiness(checkins(db, end, 3), end)
     brief = {
         "exercise": name,

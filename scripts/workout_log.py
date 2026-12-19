@@ -40,8 +40,29 @@ def register(parser):
 
 # 仅将同一动作的精确译名和拼写合并。排除项可以向下覆盖，训练记录不能反向归入泛名。
 FAMILIES = {
-    "卧推": {"杠铃卧推", "哑铃卧推", "哑铃地板卧推", "上斜哑铃卧推", "史密斯卧推"},
+    "卧推": {"杠铃卧推", "哑铃卧推", "哑铃地板卧推", "上斜哑铃卧推", "上斜杠铃卧推", "史密斯卧推"},
     "深蹲": {"杠铃深蹲", "徒手深蹲", "高脚杯深蹲"},
+    "硬拉": {"传统硬拉", "罗马尼亚硬拉", "杠铃罗马尼亚硬拉", "哑铃罗马尼亚硬拉", "弹力带罗马尼亚硬拉"},
+    "罗马尼亚硬拉": {"杠铃罗马尼亚硬拉", "哑铃罗马尼亚硬拉", "弹力带罗马尼亚硬拉"},
+    "划船": {
+        "坐姿划船",
+        "坐姿绳索划船",
+        "哑铃划船",
+        "俯身哑铃划船",
+        "单臂哑铃划船",
+        "胸托划船",
+        "杠铃划船",
+        "脚踩弹力带俯身划船",
+    },
+    "坐姿划船": {"坐姿绳索划船"},
+    "哑铃划船": {"俯身哑铃划船", "单臂哑铃划船"},
+    "推举": {"坐姿哑铃推举", "站姿哑铃推举", "杠铃推举", "弹力带推举"},
+    "侧平举": {"哑铃侧平举", "绳索侧平举", "弹力带侧平举"},
+    "弯举": {"哑铃弯举", "绳索弯举", "锤式弯举", "杠铃弯举", "弹力带弯举"},
+    "臀推": {"杠铃臀推"},
+    "臀桥": {"哑铃臀桥", "单腿臀桥"},
+    "弓步": {"反向弓步", "哑铃反向弓步"},
+    "反向弓步": {"哑铃反向弓步"},
 }
 
 
@@ -72,6 +93,11 @@ def canonical(name, aliases):
     if not name or len(name) > 80:
         raise ValueError("动作名需为 1 至 80 个字符")
     return aliases.get(name.casefold(), name)
+
+
+def canonical_or_raw(name, aliases):
+    cleaned = clean_name(name)
+    return aliases.get(cleaned.casefold(), cleaned) if aliases else cleaned
 
 
 def exclusions(names, aliases):
@@ -150,22 +176,26 @@ def set_details(db, record_id, context, origin="manual", key=None):
     )
 
 
-def records(db, end, days, exercise=None):
+def records(db, end, days, exercise=None, aliases=None):
     if not exists(db, "workouts"):
         return []
     start = end - dt.timedelta(days=days - 1)
     query = select_records(db) + " WHERE day BETWEEN ? AND ?"
     values = [start.isoformat(), end.isoformat()]
-    if exercise:
+    if exercise and not aliases:
         query += " AND exercise=?"
         values.append(exercise)
-    return [unpack(r) for r in db.execute(query + " ORDER BY day,id", values)]
+    rows = [unpack(r) for r in db.execute(query + " ORDER BY day,id", values)]
+    if exercise and aliases:
+        target = canonical(exercise, aliases)
+        return [r for r in rows if canonical_or_raw(r["exercise"], aliases) == target]
+    return rows
 
 
-def summarize(rows, end, days):
+def summarize(rows, end, days, aliases=None):
     totals = {}
     for r in rows:
-        key = r["exercise"]
+        key = canonical_or_raw(r["exercise"], aliases) if aliases else r["exercise"]
         stats = totals.setdefault(
             key,
             {
@@ -204,20 +234,21 @@ def execute(args, db, root, prepared=None):
         if not a or not b or a["id"] == b["id"]:
             raise ValueError("需提供两条不同的已有记录编号")
         a, b = sorted((a, b), key=lambda x: (x["date"], x["id"]))
-        return {"comparison": comparability.compare(a, b), "records": [a, b]}
+        return {"comparison": comparability.compare(a, b, aliases=alias_map(root)), "records": [a, b]}
     if args.action in {"list", "summary"}:
         if not 1 <= args.days <= 3660:
             raise ValueError("查询天数应在 1 至 3660 之间")
         end = day(args.end)
-        name = canonical(args.exercise, alias_map(root)) if args.exercise else None
-        current = records(db, end, args.days, name)
+        aliases = alias_map(root)
+        name = canonical(args.exercise, aliases) if args.exercise else None
+        current = records(db, end, args.days, name, aliases)
         if args.action == "list":
             return {"records": current}
         previous_end = end - dt.timedelta(days=args.days)
-        previous = records(db, previous_end, args.days, name)
+        previous = records(db, previous_end, args.days, name, aliases)
         return {
-            "current": summarize(current, end, args.days),
-            "previous": summarize(previous, previous_end, args.days),
+            "current": summarize(current, end, args.days, aliases),
+            "previous": summarize(previous, previous_end, args.days, aliases),
             "note": "未记录不等于未训练。外部负重量只计有重量的组，训练日按日期去重。",
         }
     old = None

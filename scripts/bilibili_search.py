@@ -59,14 +59,16 @@ def main(argv=None) -> int:
     ap.add_argument("keyword", help="搜索关键词（中文即可）")
     ap.add_argument("--author", default=None, help="将作者加入检索词，再按作者名筛选")
     ap.add_argument("--limit", type=int, default=20)
+    ap.add_argument("--compact", action="store_true", help="输出紧凑单行 JSON（保留全部字段）")
     a = ap.parse_args(argv)
 
     apilib.stdout_utf8()
     if not 1 <= a.limit <= 50:
         print(
-            json.dumps(
+            apilib.format_json(
                 {"code": "INVALID_LIMIT", "message": "--limit 必须在 1 到 50 之间"},
-                ensure_ascii=False,
+                compact=a.compact,
+                indent=None,
             )
         )
         return 2
@@ -83,18 +85,19 @@ def main(argv=None) -> int:
         cookies = bili_lib.ensure_buvid(bili_lib.load_cookies())
         j = do_search(cookies)
     except Exception as e:  # noqa: BLE001
-        print(json.dumps({"code": -1, "message": f"请求失败: {e}"}, ensure_ascii=False))
+        print(apilib.format_json({"code": -1, "message": f"请求失败: {e}"}, compact=a.compact, indent=None))
         return 1
 
     if bili_lib.is_risk_challenged(j) or j.get("code") != 0:
         print(
-            json.dumps(
+            apilib.format_json(
                 {
                     "code": j.get("code") or -412,
                     "message": j.get("message"),
                     "hint": "搜索受限，暂停请求。可改用已知视频链接或稍后再试。",
                 },
-                ensure_ascii=False,
+                compact=a.compact,
+                indent=None,
             )
         )
         return 1
@@ -139,7 +142,7 @@ def main(argv=None) -> int:
     results = results[: a.limit]
 
     print(
-        json.dumps(
+        apilib.format_json(
             {
                 "code": 0,
                 "query": keyword,
@@ -149,7 +152,8 @@ def main(argv=None) -> int:
                 "whitelist_ups": sorted({r["author"] for r in results if r["whitelist"]}),
                 "results": results,
             },
-            ensure_ascii=False,
+            compact=a.compact,
+            indent=None,
         )
     )
     return 0

@@ -127,15 +127,15 @@ def check(x: str, expected_title: str | None = None) -> dict:
     return row
 
 
-def verify(ids, title=None):
+def verify(ids, title=None, *, compact: bool = False):
     if title and len(ids) != 1:
         print(
-            json.dumps({"all_verified": False, "error": "--title 只适用于一个 ID"}, ensure_ascii=False)
+            apilib.format_json({"all_verified": False, "error": "--title 只适用于一个 ID"}, compact=compact, indent=None)
         )
         return 2
     rows = [check(value, title) for value in ids]
     ok = bool(rows) and all(r["status"] == "verified" for r in rows)
-    print(json.dumps({"all_verified": ok, "results": rows}, ensure_ascii=False))
+    print(apilib.format_json({"all_verified": ok, "results": rows}, compact=compact, indent=None))
     return 0 if ok else 2
 
 
@@ -144,8 +144,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("ids", nargs="+")
     parser.add_argument("--title")
+    parser.add_argument("--compact", action="store_true", help="输出紧凑单行 JSON（保留全部字段）")
     args = parser.parse_args(argv)
-    return verify(args.ids, args.title)
+    return verify(args.ids, args.title, compact=args.compact)
 
 
 if __name__ == "__main__":

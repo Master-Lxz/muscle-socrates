@@ -8,6 +8,7 @@ import json
 import math
 import sqlite3
 
+import apilib
 import training
 import plans
 import evidence
@@ -263,8 +264,10 @@ def execute(args, root):
                 result = workout_log.execute(args, db, root, entry)
         else:
             result = calculate(args, root)
-        print(json.dumps({"code": 0, **result}, ensure_ascii=False, indent=2, allow_nan=False))
+        compact = bool(getattr(args, "compact", False))
+        print(apilib.format_json({"code": 0, **result}, compact=compact, indent=2, allow_nan=False))
         return result.get("code", 0)
     except (ValueError, OSError, sqlite3.Error) as exc:
-        print(json.dumps({"code": 2, "error": str(exc)}, ensure_ascii=False))
+        compact = bool(getattr(args, "compact", False))
+        print(apilib.format_json({"code": 2, "error": str(exc)}, compact=compact, indent=None, allow_nan=False))
         return 2

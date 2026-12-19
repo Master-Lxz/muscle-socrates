@@ -160,38 +160,41 @@ def cmd_status(_args) -> int:
     if not report["pose"]["ready"]:
         hints.append("视频分析可选组件不齐，详见 references/pose.md。其他功能可独立使用。")
     report["hints"] = hints
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(apilib.format_json(report, compact=bool(getattr(_args, "compact", False)), indent=2))
     return 0
 
 
 def cmd_paper(args) -> int:
     import search_papers
 
+    compact = bool(getattr(args, "compact", False))
     if args.fulltext:
-        return search_papers.fulltext(args.fulltext, args.out)
+        return search_papers.fulltext(args.fulltext, args.out, compact=compact)
     if not args.query:
-        print(json.dumps({"code": -1, "message": "需要检索式，或用 --fulltext PMCID"}, ensure_ascii=False))
+        print(apilib.format_json({"code": -1, "message": "需要检索式，或用 --fulltext PMCID"}, compact=compact, indent=None))
         return 1
     if args.max < 1 or args.max > 100:
         print(
-            json.dumps(
-                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, ensure_ascii=False
+            apilib.format_json(
+                {"code": "INVALID_MAX", "message": "--max 必须在 1 到 100 之间"}, compact=compact, indent=None
             )
         )
         return 2
     if args.query.count("(") != args.query.count(")"):
-        print(json.dumps({"code": "INVALID_QUERY", "message": "检索式括号不匹配"}, ensure_ascii=False))
+        print(apilib.format_json({"code": "INVALID_QUERY", "message": "检索式括号不匹配"}, compact=compact, indent=None))
         return 2
     argv = [args.query, "--max", str(args.max), "--source", args.source]
     if args.out:
         argv.extend(["--out", args.out])
+    if compact:
+        argv.append("--compact")
     return search_papers.main(argv)
 
 
 def cmd_verify(args) -> int:
     import verify_citations
 
-    return verify_citations.verify(args.ids, args.title)
+    return verify_citations.verify(args.ids, args.title, compact=bool(getattr(args, "compact", False)))
 
 
 def cmd_bili_login(_args) -> int:
@@ -207,6 +210,8 @@ def cmd_bili_search(args) -> int:
     if args.author:
         argv += ["--author", args.author]
     argv += ["--limit", str(args.limit)]
+    if getattr(args, "compact", False):
+        argv.append("--compact")
     return bilibili_search.main(argv)
 
 
@@ -216,27 +221,30 @@ def cmd_bili_fetch(args) -> int:
     argv = list(args.bvid) + ["--comments", str(args.comments), "--bursts", str(args.bursts)]
     if args.out:
         argv += ["--out", args.out]
+    if getattr(args, "compact", False):
+        argv.append("--compact")
     return bilibili_fetch.main(argv)
 
 
 def cmd_douyin(args) -> int:
     import douyin_cookies as dc
 
+    compact = bool(getattr(args, "compact", False))
     cmd = args.douyin_cmd
     if cmd in ("to-playwright", "from-playwright", "from-netscape") and not args.path:
-        print(json.dumps({"code": -1, "message": f"{cmd} 需要文件路径参数"}, ensure_ascii=False))
+        print(apilib.format_json({"code": -1, "message": f"{cmd} 需要文件路径参数"}, compact=compact, indent=None))
         return 1
     try:
         if cmd == "check":
             r = dc.cmd_check()
-            print(json.dumps(r, ensure_ascii=False))
+            print(apilib.format_json(r, compact=compact, indent=None))
             return 0 if r["valid"] else 2
         if cmd == "init":
             dc.save([])
             print(f"已生成空模板: {dc.CRED}")
             return 0
         if cmd == "to-playwright":
-            print(json.dumps({"code": 0, "written": dc.cmd_to_playwright(args.path)}, ensure_ascii=False))
+            print(apilib.format_json({"code": 0, "written": dc.cmd_to_playwright(args.path)}, compact=compact, indent=None))
             return 0
         if cmd == "from-playwright":
             r = dc.cmd_from_playwright(args.path)
@@ -244,10 +252,10 @@ def cmd_douyin(args) -> int:
             r = dc.cmd_from_netscape(args.path)
         else:
             return 0
-        print(json.dumps({"code": 0, "imported_from": args.path, **r}, ensure_ascii=False))
+        print(apilib.format_json({"code": 0, "imported_from": args.path, **r}, compact=compact, indent=None))
         return 0
     except (OSError, ValueError) as exc:
-        print(json.dumps({"code": -1, "message": str(exc)}, ensure_ascii=False))
+        print(apilib.format_json({"code": -1, "message": str(exc)}, compact=compact, indent=None))
         return 1
 
 
@@ -279,30 +287,34 @@ def _read_creators():
 
 def cmd_whitelist(args) -> int:
     """白名单管理：首次使用时 AI 用它落实用户的偏好，用户之后也随时可改。"""
+    compact = bool(getattr(args, "compact", False))
     try:
         cfg = _read_creators()
     except (OSError, json.JSONDecodeError) as exc:
         print(
-            json.dumps(
+            apilib.format_json(
                 {
                     "code": -1,
                     "message": f"白名单配置不可读，请检查 config/creators.local.json 或默认配置: {exc}",
                 },
-                ensure_ascii=False,
+                compact=compact,
+                indent=None,
             )
         )
         return 1
     if not isinstance(cfg, dict):
         print(
-            json.dumps(
-                {"code": -1, "message": "白名单配置格式错误：根节点必须是对象"}, ensure_ascii=False
+            apilib.format_json(
+                {"code": -1, "message": "白名单配置格式错误：根节点必须是对象"},
+                compact=compact,
+                indent=None,
             )
         )
         return 1
     sub = args.wl_cmd
 
     if sub == "show":
-        print(json.dumps(cfg, ensure_ascii=False, indent=2))
+        print(apilib.format_json(cfg, compact=compact, indent=2))
         return 0
 
     if sub in ("add", "remove"):
@@ -326,14 +338,15 @@ def cmd_whitelist(args) -> int:
             cfg["setup_done"] = False
         _write_creators(cfg)
         print(
-            json.dumps(
+            apilib.format_json(
                 {
                     "code": 0,
                     "action": sub,
                     "names": args.names,
                     "preferred": [p.get("name") for p in cfg["preferred"]],
                 },
-                ensure_ascii=False,
+                compact=compact,
+                indent=None,
             )
         )
         return 0
@@ -342,9 +355,10 @@ def cmd_whitelist(args) -> int:
         platform, _, uid = args.value.partition(":")
         if not platform or not uid.isdigit() or int(uid) <= 0:
             print(
-                json.dumps(
+                apilib.format_json(
                     {"code": -1, "message": "UID 格式错误，应为平台:正整数，例如 bilibili:2100737396"},
-                    ensure_ascii=False,
+                    compact=compact,
+                    indent=None,
                 )
             )
             return 1
@@ -354,12 +368,13 @@ def cmd_whitelist(args) -> int:
                 uids[platform.casefold()] = int(uid)
                 p["uid"] = uids
                 _write_creators(cfg)
-                print(json.dumps({"code": 0, "name": args.name, "uid": p["uid"]}, ensure_ascii=False))
+                print(apilib.format_json({"code": 0, "name": args.name, "uid": p["uid"]}, compact=compact, indent=None))
                 return 0
         print(
-            json.dumps(
+            apilib.format_json(
                 {"code": -1, "message": f"白名单里没有 {args.name}，先 whitelist add"},
-                ensure_ascii=False,
+                compact=compact,
+                indent=None,
             )
         )
         return 1
@@ -368,13 +383,14 @@ def cmd_whitelist(args) -> int:
         cfg["setup_done"] = True
         _write_creators(cfg)
         print(
-            json.dumps(
+            apilib.format_json(
                 {
                     "code": 0,
                     "setup_done": True,
                     "preferred": [p.get("name") for p in cfg.get("preferred", [])],
                 },
-                ensure_ascii=False,
+                compact=compact,
+                indent=None,
             )
         )
         return 0
@@ -391,13 +407,30 @@ def cmd_safety(args) -> int:
     import safety
 
     result = safety.screen(args.text)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(apilib.format_json(result, compact=bool(getattr(args, "compact", False)), indent=2))
     return 2 if result["level"] == "urgent" else 0
+
+
+def _extract_compact(argv: list[str]) -> tuple[list[str], bool]:
+    """在 `--` 分隔符之前提取精确 `--compact` 标记，避免与子命令选项缩写冲突（如 `--com` -> `--comments`）。"""
+    cleaned: list[str] = []
+    compact = False
+    after_double_dash = False
+    for token in argv:
+        if not after_double_dash and token == "--":
+            after_double_dash = True
+            cleaned.append(token)
+        elif not after_double_dash and token == "--compact":
+            compact = True
+        else:
+            cleaned.append(token)
+    return cleaned, compact
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="socrates.py", description="肌格拉底 · 循证健身与个人训练")
     ap.add_argument("--version", action="version", version="muscle-socrates 3.5.0")
+    ap.add_argument("--compact", action="store_true", default=False, help="输出紧凑单行 JSON（保留全部字段）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("status", help="检查登录态、数据库、姿态模型、依赖、wiki 和文献源")
@@ -463,7 +496,9 @@ def main() -> int:
     import coach
 
     coach.register(sub)
-    args = ap.parse_args()
+    cleaned_argv, compact_flag = _extract_compact(sys.argv[1:])
+    args = ap.parse_args(cleaned_argv)
+    args.compact = bool(getattr(args, "compact", False) or compact_flag)
     if args.cmd in coach.COMMANDS:
         return coach.execute(args, ROOT)
     handler = {
